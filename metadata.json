@@ -1,0 +1,6 @@
+{
+  "name": "JARVIS",
+  "description": "Offline-capable hands-free Android voice assistant with wake word detection, multilingual commands, accessibility automation, and futuristic HUD.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

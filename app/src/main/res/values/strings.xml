@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name">JARVIS</string>
+    <string name="accessibility_service_description">Allows JARVIS to read visible screen labels, display numbered touch overlays, scroll, navigate, and tap accessible controls hands-free on your behalf. JARVIS excludes sensitive banking/OTP fields and never uploads screen data.</string>
+    <string name="voice_service_channel_name">JARVIS Voice Listening</string>
+    <string name="voice_service_channel_desc">Persistent notification while JARVIS offline wake-word detection is active.</string>
+</resources>
