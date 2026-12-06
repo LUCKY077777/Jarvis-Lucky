@@ -8,14 +8,21 @@ import com.lucky.jarvis.automation.InstagramAutomation
 import com.lucky.jarvis.automation.SystemController
 import com.lucky.jarvis.automation.WhatsAppAutomation
 import com.lucky.jarvis.automation.YouTubeAutomation
+import com.lucky.jarvis.core.haptics.JarvisHaptics
+import com.lucky.jarvis.core.memory.CalendarAndNotificationHelper
 import com.lucky.jarvis.data.preferences.JarvisPreferences
 import com.lucky.jarvis.data.repository.JarvisRepository
 import com.lucky.jarvis.domain.model.CommandActionType
+import com.lucky.jarvis.domain.model.CommandExecutionStepUi
 import com.lucky.jarvis.domain.model.CommandStep
 import com.lucky.jarvis.domain.model.CustomActionType
 import com.lucky.jarvis.domain.model.ExecutionResult
 import com.lucky.jarvis.domain.model.ParsedCommand
+import com.lucky.jarvis.domain.model.StepExecutionStatus
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -30,19 +37,33 @@ class CommandExecutor @Inject constructor(
     private val contextManager: ContextManager,
     private val confirmationManager: ConfirmationManager,
     private val repository: JarvisRepository,
+    private val calendarAndNotificationHelper: CalendarAndNotificationHelper,
+    private val haptics: JarvisHaptics,
 ) {
     @Volatile
     private var stopRequested = false
+
+    private val _stepProgress = MutableStateFlow<List<CommandExecutionStepUi>>(emptyList())
+    val stepProgress: StateFlow<List<CommandExecutionStepUi>> = _stepProgress.asStateFlow()
 
     fun triggerEmergencyStop() {
         stopRequested = true
         confirmationManager.clear()
         contextManager.setTypingMode(false)
+        _stepProgress.value = emptyList()
         JarvisAccessibilityService.instance?.hideAllOverlays()
     }
 
     suspend fun execute(parsed: ParsedCommand, prefs: JarvisPreferences): ExecutionResult {
         stopRequested = false
+        val uiSteps = parsed.steps.mapIndexed { idx, s ->
+            val label = buildString {
+                append(s.action.name.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() })
+                if (s.value.isNotBlank()) append(": ${s.value}")
+            }
+            CommandExecutionStepUi(idx, label, StepExecutionStatus.PENDING)
+        }.toMutableList()
+        _stepProgress.value = uiSteps.toList()
 
         // Privacy Shield: Block UI automation inside user-excluded sensitive packages
         val activePackage = JarvisAccessibilityService.instance?.getCurrentPackage().orEmpty()
@@ -57,6 +78,8 @@ class CommandExecutor @Inject constructor(
                     CommandActionType.VOLUME_MUTE,
                     CommandActionType.TELL_TIME,
                     CommandActionType.TELL_DATE,
+                    CommandActionType.MORNING_BRIEFING,
+                    CommandActionType.RECALL_MEMORIES,
                 )
             }
             if (!isSafeGlobal) {
@@ -68,14 +91,29 @@ class CommandExecutor @Inject constructor(
         }
 
         var lastResult = ExecutionResult(true, "Command completed.")
-        for (step in parsed.steps) {
+        for ((index, step) in parsed.steps.withIndex()) {
             if (stopRequested) {
                 return ExecutionResult(false, "Command cancelled.")
             }
+            if (index in uiSteps.indices) {
+                uiSteps[index] = uiSteps[index].copy(status = StepExecutionStatus.RUNNING)
+                _stepProgress.value = uiSteps.toList()
+            }
+            haptics.pulseStep(prefs.hapticFeedbackEnabled)
             lastResult = executeStep(step, parsed.application, prefs)
             if (lastResult.requiresConfirmation != null) {
+                if (index in uiSteps.indices) {
+                    uiSteps[index] = uiSteps[index].copy(status = StepExecutionStatus.WAITING_CONFIRMATION)
+                    _stepProgress.value = uiSteps.toList()
+                }
                 confirmationManager.setPending(lastResult.requiresConfirmation)
                 return lastResult
+            }
+            if (index in uiSteps.indices) {
+                uiSteps[index] = uiSteps[index].copy(
+                    status = if (lastResult.success) StepExecutionStatus.DONE else StepExecutionStatus.FAILED,
+                )
+                _stepProgress.value = uiSteps.toList()
             }
             if (!lastResult.success) {
                 return lastResult
@@ -90,6 +128,28 @@ class CommandExecutor @Inject constructor(
         prefs: JarvisPreferences,
     ): ExecutionResult {
         val accessibility = JarvisAccessibilityService.instance
+
+        // Respect Preferences -> UI Automation switch
+        val isUiAction = step.action in setOf(
+            CommandActionType.CLICK_TEXT,
+            CommandActionType.LONG_CLICK_TEXT,
+            CommandActionType.SCROLL_DOWN,
+            CommandActionType.SCROLL_UP,
+            CommandActionType.SWIPE_LEFT,
+            CommandActionType.SWIPE_RIGHT,
+            CommandActionType.TYPE_TEXT,
+            CommandActionType.SHOW_NUMBERS,
+            CommandActionType.SHOW_GRID,
+            CommandActionType.TAP_NUMBER,
+            CommandActionType.FOLLOW_USER,
+            CommandActionType.OPEN_REELS,
+            CommandActionType.NEXT_REEL,
+            CommandActionType.PREVIOUS_REEL,
+            CommandActionType.OPEN_COMMENTS,
+        )
+        if (isUiAction && !prefs.uiAutomationEnabled) {
+            return ExecutionResult(false, "UI Automation is turned off in Settings -> Preferences.")
+        }
 
         return when (step.action) {
             CommandActionType.EMERGENCY_STOP -> {
@@ -116,7 +176,54 @@ class CommandExecutor @Inject constructor(
 
             CommandActionType.CLARIFY -> ExecutionResult(false, "I'm listening. What would you like me to do?")
 
-            CommandActionType.RUN_CUSTOM_COMMAND -> executeCustomRoutine(step.value.toLongOrNull() ?: 0L, prefs)
+            CommandActionType.REMEMBER_FACT -> {
+                val fact = step.value.trim()
+                val isPlan = fact.contains("today") || fact.contains("tomorrow") || fact.contains("meeting") || fact.contains("call")
+                repository.addMemory(
+                    title = fact.replaceFirstChar { it.uppercase() },
+                    content = "Saved via voice/chat command",
+                    source = "USER",
+                    category = if (isPlan) "PLAN" else "MEMORY",
+                )
+                ExecutionResult(true, "Got it. I'll remember: \"$fact\".")
+            }
+
+            CommandActionType.RECALL_MEMORIES -> {
+                val items = repository.getAllMemoriesOnce()
+                if (items.isEmpty()) {
+                    ExecutionResult(true, "I don't have any saved memories yet. Say 'remember ...' to teach me something.")
+                } else {
+                    val preview = items.take(5).joinToString("; ") { it.title }
+                    ExecutionResult(true, "I know ${items.size} thing${if (items.size == 1) "" else "s"}: $preview.")
+                }
+            }
+
+            CommandActionType.MORNING_BRIEFING -> {
+                val briefing = calendarAndNotificationHelper.buildMorningBriefing(prefs)
+                ExecutionResult(true, briefing)
+            }
+
+            CommandActionType.PLAY_LOFI_MUSIC -> {
+                val res = youTubeAutomation.searchVideos(step.value.ifBlank { "lo-fi beats mix" })
+                if (res.success && prefs.uiAutomationEnabled && accessibility != null) {
+                    delay(1400)
+                    val playRes = youTubeAutomation.playFirstResult()
+                    if (playRes.success) {
+                        ExecutionResult(true, "Opened YouTube and started a lo-fi mix.")
+                    } else {
+                        res
+                    }
+                } else {
+                    res
+                }
+            }
+
+            CommandActionType.EXPLAIN_CAPABILITIES -> ExecutionResult(
+                true,
+                "I can open apps, search YouTube or the web, read your screen, tap numbered buttons, remember notes, run your morning briefing, do math/conversions, and control volume, flashlight, calls, or WhatsApp—all offline and hands-free.",
+            )
+
+            CommandActionType.RUN_CUSTOM_COMMAND -> executeCustomRoutine(step.value.toLongOrNull() ?: 0L)
 
             CommandActionType.OPEN_APP -> {
                 val query = step.value.ifBlank { appHint.orEmpty() }
@@ -144,8 +251,10 @@ class CommandExecutor @Inject constructor(
                     "instagram" -> instagramAutomation.searchAndOpenProfile(step.value)
                     "whatsapp" -> whatsAppAutomation.searchAndOpenChat(step.value)
                     "youtube" -> youTubeAutomation.searchVideos(step.value)
-                    "chrome" -> browserAutomation.searchGoogle(step.value)
-                    else -> browserAutomation.searchGoogle(step.value)
+                    "chrome" -> if (prefs.webSearchEnabled) browserAutomation.searchGoogle(step.value)
+                    else ExecutionResult(false, "Web search is turned off in Settings.")
+                    else -> if (prefs.webSearchEnabled) browserAutomation.searchGoogle(step.value)
+                    else ExecutionResult(false, "Web search is turned off in Settings.")
                 }
             }
 
@@ -155,7 +264,6 @@ class CommandExecutor @Inject constructor(
                     instagramAutomation.openMyProfile()
                 } else {
                     contextManager.updateTargetEntity(step.value)
-                    // If search step already opened it, verify or open
                     val currentTextMatch = accessibility?.findNodeByText(step.value) != null
                     if (currentTextMatch) ExecutionResult(true, "Profile found for ${step.value}.")
                     else instagramAutomation.searchAndOpenProfile(step.value)
@@ -166,6 +274,8 @@ class CommandExecutor @Inject constructor(
                 val target = step.value.ifBlank { contextManager.context.value.lastTargetEntity.orEmpty() }
                 if (target.isBlank()) {
                     ExecutionResult(false, "Which profile should I follow?")
+                } else if (!prefs.requireConfirmationForSocialAndMessaging) {
+                    instagramAutomation.executeConfirmedFollow(target)
                 } else {
                     instagramAutomation.prepareFollowUser(target)
                 }
@@ -190,7 +300,11 @@ class CommandExecutor @Inject constructor(
                 contextManager.updateActiveApp("whatsapp")
                 contextManager.updateTargetEntity(step.value)
                 contextManager.updateComposedMessage(step.secondaryValue)
-                whatsAppAutomation.composeMessageForConfirmation(step.value, step.secondaryValue)
+                if (!prefs.requireConfirmationForSocialAndMessaging) {
+                    whatsAppAutomation.executeConfirmedSend("${step.value}|${step.secondaryValue}")
+                } else {
+                    whatsAppAutomation.composeMessageForConfirmation(step.value, step.secondaryValue)
+                }
             }
 
             CommandActionType.PLAY_FIRST_RESULT -> youTubeAutomation.playFirstResult()
@@ -200,15 +314,47 @@ class CommandExecutor @Inject constructor(
             CommandActionType.PREVIOUS_TRACK -> youTubeAutomation.previousVideo()
             CommandActionType.SKIP_FORWARD -> youTubeAutomation.skipForward10Seconds()
             CommandActionType.OPEN_WEBSITE -> browserAutomation.openWebsite(step.value)
-            CommandActionType.SEARCH_WEB -> browserAutomation.searchGoogle(step.value)
+            CommandActionType.SEARCH_WEB -> if (prefs.webSearchEnabled) {
+                browserAutomation.searchGoogle(step.value)
+            } else {
+                ExecutionResult(false, "Web search is turned off in Settings -> Preferences.")
+            }
 
             CommandActionType.CLICK_TEXT -> {
                 val svc = accessibility ?: return noAccessibilityResult()
-                val node = svc.findNodeByText(step.value) ?: svc.findNodeByDescription(step.value)
+                val node = svc.findNodeFuzzy(step.value) ?: svc.findNodeByDescription(step.value)
                     ?: return ExecutionResult(false, "I couldn't find \"${step.value}\" on the screen.")
                 if (svc.clickElement(node)) ExecutionResult(true, "Tapped ${step.value}.")
                 else ExecutionResult(false, "Unable to tap ${step.value}.")
             }
+
+            CommandActionType.READ_SCREEN -> {
+                val svc = accessibility ?: return noAccessibilityResult()
+                ExecutionResult(true, svc.readScreenSummary())
+            }
+
+            CommandActionType.LIST_BUTTONS -> {
+                val svc = accessibility ?: return noAccessibilityResult()
+                val labels = svc.listInteractiveLabels()
+                if (labels.isEmpty()) ExecutionResult(true, "No labeled interactive buttons detected.")
+                else ExecutionResult(true, "Interactive controls: ${labels.joinToString(", ")}.")
+            }
+
+            CommandActionType.TOGGLE_FLOATING_HUD -> {
+                val svc = accessibility ?: return noAccessibilityResult()
+                if (step.value == "on") {
+                    svc.showFloatingHud()
+                    ExecutionResult(true, "Floating JARVIS HUD enabled.")
+                } else {
+                    svc.hideFloatingHud()
+                    ExecutionResult(true, "Floating JARVIS HUD hidden.")
+                }
+            }
+
+            CommandActionType.LIKE_MEDIA -> youTubeAutomation.likeCurrentVideo()
+            CommandActionType.TOGGLE_FULLSCREEN -> youTubeAutomation.toggleFullscreen()
+            CommandActionType.TOGGLE_CAPTIONS -> youTubeAutomation.toggleCaptions()
+            CommandActionType.SUBSCRIBE_CHANNEL -> ExecutionResult(false, "Say 'Click Subscribe' to tap the subscribe button directly.")
 
             CommandActionType.LONG_CLICK_TEXT -> {
                 val svc = accessibility ?: return noAccessibilityResult()
@@ -342,6 +488,11 @@ class CommandExecutor @Inject constructor(
                 minute = step.secondaryValue.toIntOrNull() ?: 0,
             )
             CommandActionType.START_TIMER -> systemController.startTimer(step.value.toIntOrNull() ?: 60)
+            CommandActionType.DIAL_NUMBER -> systemController.openDialer(step.value)
+            CommandActionType.SEND_SMS_DRAFT -> systemController.openSmsComposer(step.value, step.secondaryValue)
+            CommandActionType.SET_RINGER_MODE -> systemController.setRingerMode(step.value)
+            CommandActionType.CALCULATE_MATH -> systemController.calculateMathExpression(step.value)
+            CommandActionType.READ_CLIPBOARD -> systemController.readClipboard()
 
             CommandActionType.UNKNOWN -> ExecutionResult(
                 false,
@@ -350,7 +501,7 @@ class CommandExecutor @Inject constructor(
         }
     }
 
-    private suspend fun executeCustomRoutine(commandId: Long, prefs: JarvisPreferences): ExecutionResult {
+    private suspend fun executeCustomRoutine(commandId: Long): ExecutionResult {
         val entity = repository.getEnabledCustomCommands().firstOrNull { it.id == commandId }
             ?: return ExecutionResult(false, "Custom command not found.")
         val actions = repository.decodeActions(entity.actionsJson)

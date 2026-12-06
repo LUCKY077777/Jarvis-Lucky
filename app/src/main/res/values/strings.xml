@@ -1,6 +1,11 @@
 <resources>
-    <string name="app_name">JARVIS</string>
-    <string name="accessibility_service_description">Allows JARVIS to read visible screen labels, display numbered touch overlays, scroll, navigate, and tap accessible controls hands-free on your behalf. JARVIS excludes sensitive banking/OTP fields and never uploads screen data.</string>
-    <string name="voice_service_channel_name">JARVIS Voice Listening</string>
-    <string name="voice_service_channel_desc">Persistent notification while JARVIS offline wake-word detection is active.</string>
+    <string name="app_name">Lucky</string>
+    <string name="accessibility_service_description">Allows Lucky to read visible screen labels, display numbered touch overlays, scroll, navigate, and tap accessible controls hands-free on your behalf. Lucky excludes sensitive banking/OTP fields and never uploads screen data.</string>
+    <string name="voice_service_channel_name">Lucky Voice Listening</string>
+    <string name="voice_service_channel_desc">Persistent notification while Lucky offline wake-word detection is active.</string>
+    <string name="qs_tile_label">Lucky</string>
+    <string name="widget_title">Ask Lucky</string>
+    <string name="widget_subtitle">Tap to speak on home screen</string>
+    <string name="widget_description">Wake Lucky hands-free popup from your home screen</string>
+    <string name="widget_mic_cd">Wake Lucky microphone</string>
 </resources>

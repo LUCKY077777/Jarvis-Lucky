@@ -1,15 +1,25 @@
 package com.lucky.jarvis.voice
 
 import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.util.Log
 import com.lucky.jarvis.data.repository.JarvisRepository
 import com.lucky.jarvis.domain.model.WakeWordEngineType
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.vosk.Model
 import org.vosk.Recognizer
 import java.io.File
@@ -20,7 +30,8 @@ import javax.inject.Singleton
  * Offline Wake Word Detector supporting:
  * 1) Sherpa-ONNX Zipformer KeywordSpotter (when Sherpa-ONNX AAR & KWS model are installed)
  * 2) Vosk Grammar-Constrained Keyword Spotter (built-in via com.alphacephei:vosk-android)
- * 3) Adaptive acoustic noise-floor tracker + system speech fallback when no offline model is downloaded yet.
+ * 3) On-Device Hybrid Fallback: Continuous Android SpeechRecognizer (EXTRA_PREFER_OFFLINE)
+ *    wake-word listener so 'Hey Jarvis' works immediately even before downloading a Vosk pack.
  */
 @Singleton
 class WakeWordDetector @Inject constructor(
@@ -52,8 +63,18 @@ class WakeWordDetector @Inject constructor(
     @Volatile
     private var paused = false
 
+    @Volatile
+    private var stoppedDeliberately = false
+
     fun setPaused(isPaused: Boolean) {
         paused = isPaused
+    }
+
+    fun setStoppedDeliberately(stopped: Boolean) {
+        stoppedDeliberately = stopped
+        if (stopped) {
+            audioRecorder.releaseActiveRecorder()
+        }
     }
 
     suspend fun prepareEngine(activeVoskModelId: String) = withContext(Dispatchers.IO) {
@@ -92,7 +113,12 @@ class WakeWordDetector @Inject constructor(
         }
 
         _activeEngine.value = WakeWordEngineType.ON_DEVICE_HYBRID
-        _statusMessage.value = "Download an offline model for hands-free 'Hey Jarvis' wake word"
+        val sysAvailable = withContext(Dispatchers.Main) { SpeechRecognizer.isRecognitionAvailable(context) }
+        _statusMessage.value = if (sysAvailable) {
+            "On-Device System Wake Listener active (Download Vosk pack for 100% standalone offline KWS)"
+        } else {
+            "Download an offline Vosk model in Offline Speech Models to enable 'Hey Lucky'"
+        }
     }
 
     suspend fun listenForWakeWord(
@@ -100,14 +126,21 @@ class WakeWordDetector @Inject constructor(
         sensitivity: Float,
         onWakeWordDetected: suspend (matchedPhrase: String) -> Unit,
     ) {
+        if (stoppedDeliberately) return
         val normalizedTargets = wakeWords.map { it.trim().lowercase() }.filter { it.isNotBlank() }.toSet()
         if (normalizedTargets.isEmpty()) return
 
-        // Build Vosk grammar restricting decoder strictly to wake phrases + [unk] for low CPU & false-positive prevention
-        val grammarWords = (normalizedTargets + listOf("jarvis", "[unk]")).distinct()
+        // If neither Sherpa-ONNX nor Vosk model is installed, use System SpeechRecognizer wake loop
+        if (sherpaSpotter == null && voskModel == null) {
+            listenViaSystemSpeechFallback(normalizedTargets, onWakeWordDetected)
+            return
+        }
+
+        // Build Vosk grammar restricting decoder strictly to wake phrases + [unk]
+        val grammarWords = (normalizedTargets + listOf("lucky", "[unk]")).distinct()
         val grammarJson = grammarWords.joinToString(prefix = "[", postfix = "]") { "\"$it\"" }
 
-        var voskRecognizer: Recognizer? = voskModel?.let { model ->
+        val voskRecognizer: Recognizer? = voskModel?.let { model ->
             runCatching { Recognizer(model, JarvisAudioRecorder.SAMPLE_RATE_HZ.toFloat(), grammarJson) }.getOrNull()
         }
 
@@ -116,16 +149,18 @@ class WakeWordDetector @Inject constructor(
 
         try {
             audioRecorder.streamPcmAudio(
-                shouldPauseCapture = { paused || ttsManager.isSpeaking.value },
+                shouldPauseCapture = { paused || stoppedDeliberately || ttsManager.isSpeaking.value },
             ) { buffer, readCount, rmsNorm ->
-                // Update slow-moving ambient noise floor estimate
+                if (stoppedDeliberately) {
+                    audioRecorder.releaseActiveRecorder()
+                    return@streamPcmAudio
+                }
                 adaptiveNoise = (adaptiveNoise * 0.97f) + (rmsNorm * 0.03f)
                 _noiseFloor.value = adaptiveNoise
 
                 val now = System.currentTimeMillis()
                 if (now - lastTriggerTimeMs < WAKE_COOLDOWN_MS) return@streamPcmAudio
 
-                // Gate out silence below adaptive noise threshold scaled by sensitivity
                 val speechGate = (adaptiveNoise + (1f - sensitivity) * 0.16f).coerceIn(0.03f, 0.45f)
                 if (rmsNorm < speechGate) {
                     activeSpeechFrames = (activeSpeechFrames - 1).coerceAtLeast(0)
@@ -163,13 +198,108 @@ class WakeWordDetector @Inject constructor(
         }
     }
 
+    private suspend fun listenViaSystemSpeechFallback(
+        targets: Set<String>,
+        onWakeWordDetected: suspend (matchedPhrase: String) -> Unit,
+    ) {
+        val available = withContext(Dispatchers.Main) { SpeechRecognizer.isRecognitionAvailable(context) }
+        if (!available) {
+            delay(1500)
+            return
+        }
+
+        while (currentCoroutineContext().isActive && !stoppedDeliberately) {
+            if (paused || ttsManager.isSpeaking.value || audioRecorder.isPhoneCallOrMicBusy()) {
+                delay(350)
+                continue
+            }
+
+            val now = System.currentTimeMillis()
+            if (now - lastTriggerTimeMs < WAKE_COOLDOWN_MS) {
+                delay(300)
+                continue
+            }
+
+            val matched = captureShortWakeBurst(targets)
+            if (matched != null) {
+                lastTriggerTimeMs = System.currentTimeMillis()
+                onWakeWordDetected(matched)
+                return
+            }
+            delay(300)
+        }
+    }
+
+    private suspend fun captureShortWakeBurst(targets: Set<String>): String? {
+        val deferred = CompletableDeferred<String?>()
+        var recognizer: SpeechRecognizer? = null
+
+        withContext(Dispatchers.Main) {
+            runCatching {
+                val sr = SpeechRecognizer.createSpeechRecognizer(context)
+                recognizer = sr
+                sr.setRecognitionListener(object : RecognitionListener {
+                    override fun onReadyForSpeech(params: Bundle?) {}
+                    override fun onBeginningOfSpeech() {}
+                    override fun onRmsChanged(rmsdB: Float) {}
+                    override fun onBufferReceived(buffer: ByteArray?) {}
+                    override fun onEndOfSpeech() {}
+
+                    override fun onError(error: Int) {
+                        runCatching { sr.destroy() }
+                        if (!deferred.isCompleted) deferred.complete(null)
+                    }
+
+                    override fun onPartialResults(partialResults: Bundle?) {
+                        val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                            ?.firstOrNull().orEmpty()
+                        val match = findWakeWordMatch(partial, targets)
+                        if (match != null && !deferred.isCompleted) {
+                            runCatching { sr.cancel(); sr.destroy() }
+                            deferred.complete(match)
+                        }
+                    }
+
+                    override fun onResults(results: Bundle?) {
+                        val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+                        val hit = matches.firstNotNullOfOrNull { findWakeWordMatch(it, targets) }
+                        runCatching { sr.destroy() }
+                        if (!deferred.isCompleted) deferred.complete(hit)
+                    }
+
+                    override fun onEvent(eventType: Int, params: Bundle?) {}
+                })
+
+                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                    putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+                }
+                sr.startListening(intent)
+            }.onFailure {
+                if (!deferred.isCompleted) deferred.complete(null)
+            }
+        }
+
+        val result = withTimeoutOrNull(4500L) { deferred.await() }
+        if (result == null) {
+            withContext(Dispatchers.Main) {
+                runCatching {
+                    recognizer?.cancel()
+                    recognizer?.destroy()
+                }
+            }
+        }
+        return result
+    }
+
     fun generateSherpaKeywordsTxt(modelDir: File, wakeWords: Set<String>): File {
         val keywordsFile = File(modelDir, "jarvis_keywords.txt")
         val content = buildString {
             wakeWords.forEach { phrase ->
                 val clean = phrase.trim().uppercase()
                 if (clean.isNotEmpty()) {
-                    // Sherpa-ONNX KWS keyword format with boost & threshold
                     appendLine("$clean :1.5 #0.25 @$clean")
                 }
             }
@@ -184,13 +314,14 @@ class WakeWordDetector @Inject constructor(
         if (cleaned.isBlank()) return null
         return targets.firstOrNull { target ->
             cleaned == target || cleaned.contains(target) ||
-                (target.contains("jarvis") && (cleaned.contains("jarvis") || cleaned.contains("jarvis.") || cleaned.contains("jar vis")))
+                (target.contains("lucky") && (cleaned.contains("lucky") || cleaned.contains("luck y") || cleaned.contains("loki"))) ||
+                (target.contains("jarvis") && (cleaned.contains("jarvis") || cleaned.contains("jar vis")))
         }
     }
 
     private fun matchesWakeWord(detected: String, targets: Set<String>): Boolean {
         val lower = detected.trim().lowercase()
-        return targets.any { lower.contains(it) || lower.contains("jarvis") }
+        return targets.any { lower.contains(it) || lower.contains("lucky") }
     }
 
     private fun extractVoskText(json: String): String {
@@ -208,7 +339,7 @@ class WakeWordDetector @Inject constructor(
             if (encoder == null || decoder == null || joiner == null || !tokens.exists()) return false
 
             val keywordsFile = File(modelDir, "jarvis_keywords.txt").takeIf { it.exists() }
-                ?: generateSherpaKeywordsTxt(modelDir, setOf("hey jarvis", "jarvis", "hello jarvis", "okay jarvis"))
+                ?: generateSherpaKeywordsTxt(modelDir, setOf("hey lucky", "lucky", "hello lucky", "okay lucky"))
 
             val configClass = Class.forName("com.k2fsa.sherpa.onnx.KeywordSpotterConfig")
             val featConfigClass = Class.forName("com.k2fsa.sherpa.onnx.FeatureConfig")

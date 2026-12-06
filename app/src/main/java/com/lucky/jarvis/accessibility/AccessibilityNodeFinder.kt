@@ -188,6 +188,27 @@ object AccessibilityNodeFinder {
         return texts.distinct()
     }
 
+    fun findNodeByFuzzyText(root: AccessibilityNodeInfo?, query: String): AccessibilityNodeInfo? {
+        findNodeByText(root, query, exactMatch = false)?.let { return it }
+        if (root == null || query.isBlank()) return null
+        val targetTokens = query.trim().lowercase().split(Regex("\\s+")).filter { it.length >= 2 }
+        if (targetTokens.isEmpty()) return null
+
+        var bestNode: AccessibilityNodeInfo? = null
+        var bestScore = 0
+        traverse(root) { node ->
+            if (!node.isVisibleToUser || node.isPassword) return@traverse
+            val combined = "${node.text ?: ""} ${node.contentDescription ?: ""}".lowercase()
+            if (combined.isBlank()) return@traverse
+            val hits = targetTokens.count { combined.contains(it) }
+            if (hits > bestScore && (node.isClickable || findClickableParent(node) != null)) {
+                bestScore = hits
+                bestNode = node
+            }
+        }
+        return bestNode
+    }
+
     private inline fun traverse(root: AccessibilityNodeInfo, visit: (AccessibilityNodeInfo) -> Unit) {
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)

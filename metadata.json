@@ -1,6 +1,6 @@
 {
-  "name": "JARVIS",
-  "description": "Offline-capable hands-free Android voice assistant with wake word detection, multilingual commands, accessibility automation, and futuristic HUD.",
+  "name": "Lucky",
+  "description": "Lucky offline hands-free Android voice assistant with 'Hey Lucky' wake word detection, accessibility automation, memory, and lock/home screen popup.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

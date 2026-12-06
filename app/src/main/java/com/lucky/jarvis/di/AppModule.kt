@@ -6,10 +6,17 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.room.Room
 import com.lucky.jarvis.data.database.AppAliasDao
+import com.lucky.jarvis.data.database.AutomationRuleDao
+import com.lucky.jarvis.data.database.ChatMessageDao
 import com.lucky.jarvis.data.database.CommandHistoryDao
 import com.lucky.jarvis.data.database.CustomCommandDao
 import com.lucky.jarvis.data.database.JarvisDatabase
+import com.lucky.jarvis.data.database.MemoryDao
+import com.lucky.jarvis.data.database.ModePresetDao
 import com.lucky.jarvis.data.database.OfflineModelDao
+import com.lucky.jarvis.data.database.PairedPcDao
+import com.lucky.jarvis.data.database.SpeakerProfileDao
+import com.lucky.jarvis.data.database.StudySessionDao
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -33,7 +40,7 @@ object AppModule {
     @Singleton
     fun provideJarvisDatabase(@ApplicationContext context: Context): JarvisDatabase =
         Room.databaseBuilder(context, JarvisDatabase::class.java, "jarvis_local.db")
-            .fallbackToDestructiveMigration(dropAllTables = true)
+            .addMigrations(JarvisDatabase.MIGRATION_2_3)
             .build()
 
     @Provides
@@ -47,6 +54,27 @@ object AppModule {
 
     @Provides
     fun provideOfflineModelDao(db: JarvisDatabase): OfflineModelDao = db.offlineModelDao()
+
+    @Provides
+    fun provideMemoryDao(db: JarvisDatabase): MemoryDao = db.memoryDao()
+
+    @Provides
+    fun provideChatMessageDao(db: JarvisDatabase): ChatMessageDao = db.chatMessageDao()
+
+    @Provides
+    fun provideAutomationRuleDao(db: JarvisDatabase): AutomationRuleDao = db.automationRuleDao()
+
+    @Provides
+    fun provideModePresetDao(db: JarvisDatabase): ModePresetDao = db.modePresetDao()
+
+    @Provides
+    fun provideStudySessionDao(db: JarvisDatabase): StudySessionDao = db.studySessionDao()
+
+    @Provides
+    fun providePairedPcDao(db: JarvisDatabase): PairedPcDao = db.pairedPcDao()
+
+    @Provides
+    fun provideSpeakerProfileDao(db: JarvisDatabase): SpeakerProfileDao = db.speakerProfileDao()
 
     @Provides
     @Singleton
@@ -63,7 +91,7 @@ object AppModule {
     @Provides
     @Singleton
     fun provideOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .build()
 

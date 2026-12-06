@@ -215,7 +215,7 @@ fun VoiceSettingsScreen(
                 ) {
                     Icon(Icons.Default.RecordVoiceOver, null)
                     Spacer(Modifier.width(8.dp))
-                    Text("TEST JARVIS VOICE")
+                    Text("TEST LUCKY VOICE")
                 }
             }
         }
@@ -234,7 +234,7 @@ fun WakeWordSettingsScreen(
     val engineMsg by viewModel.wakeEngineMessage.collectAsStateWithLifecycle()
     val noiseFloor by viewModel.noiseFloor.collectAsStateWithLifecycle()
 
-    val availablePhrases = listOf("hey jarvis", "jarvis", "hello jarvis", "okay jarvis")
+    val availablePhrases = listOf("hey lucky", "lucky", "hello lucky", "okay lucky")
 
     JarvisHudBackground {
         Scaffold(
@@ -304,7 +304,7 @@ fun WakeWordSettingsScreen(
                     )
                     SettingSwitchRow(
                         title = "Continuous Conversation Mode",
-                        subtitle = "Keep listening for follow-up commands without repeating 'Hey Jarvis'",
+                        subtitle = "Keep listening for follow-up commands without repeating 'Hey Lucky'",
                         checked = prefs.continuousConversationMode,
                         onCheckedChange = { viewModel.setContinuousMode(it) },
                     )
@@ -314,7 +314,7 @@ fun WakeWordSettingsScreen(
                     Text("DEFAULT DIGITAL ASSISTANT", style = MaterialTheme.typography.labelSmall, color = JarvisCyan)
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "You can optionally set JARVIS as Android's default Assist app (power/corner swipe trigger). Note: Android restricts third-party lock-screen wake word bypasses for device security.",
+                        "You can optionally set Lucky as Android's default Assist app (power/corner swipe trigger). Note: Android restricts third-party lock-screen wake word bypasses for device security.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = JarvisTextSecondary,
                     )
@@ -347,6 +347,7 @@ fun AccessibilitySettingsScreen(
     val currentPkg by viewModel.currentActivePackage.collectAsStateWithLifecycle()
     val numbersVisible by viewModel.numbersOverlayVisible.collectAsStateWithLifecycle()
     val gridVisible by viewModel.gridOverlayVisible.collectAsStateWithLifecycle()
+    val floatingHudVisible by viewModel.floatingHudVisible.collectAsStateWithLifecycle()
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
 
     JarvisHudBackground {
@@ -356,7 +357,7 @@ fun AccessibilitySettingsScreen(
             topBar = {
                 JarvisTopBar(
                     title = "Accessibility & Overlays",
-                    subtitle = "JARVIS ACCESSIBILITY ENGINE",
+                    subtitle = "LUCKY ACCESSIBILITY ENGINE",
                     onBack = onBack,
                 )
             },
@@ -394,11 +395,19 @@ fun AccessibilitySettingsScreen(
                         onClick = { context.startActivity(viewModel.permissionManager.buildAccessibilitySettingsIntent()) },
                         colors = ButtonDefaults.buttonColors(containerColor = JarvisCyan, contentColor = JarvisBackground),
                     ) {
-                        Text(if (connected) "Manage in Android Settings" else "Enable JARVIS Accessibility Service")
+                        Text(if (connected) "Manage in Android Settings" else "Enable Lucky Accessibility Service")
                     }
                 }
 
                 JarvisHudCard {
+                    SettingSwitchRow(
+                        title = "Floating Cross-App HUD Pill",
+                        subtitle = "Show draggable Lucky mic & number overlay pill over any app",
+                        checked = floatingHudVisible,
+                        enabled = connected,
+                        onCheckedChange = { viewModel.toggleFloatingHud(it) },
+                    )
+                    Spacer(Modifier.height(10.dp))
                     SettingSwitchRow(
                         title = "Numbered Touch Overlay",
                         subtitle = "Show Voice Access-style #1, #2... badges over clickable items",
@@ -501,7 +510,7 @@ fun PrivacySecurityScreen(
                 item {
                     Text("EXCLUDED SENSITIVE APPLICATIONS", style = MaterialTheme.typography.labelLarge, color = JarvisCyan)
                     Text(
-                        "JARVIS disables screen reading and tapping inside excluded packages.",
+                        "Lucky disables screen reading and tapping inside excluded packages.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = JarvisTextSecondary,
                     )
@@ -533,7 +542,7 @@ fun AboutScreen(
             contentWindowInsets = WindowInsets.safeDrawing,
             topBar = {
                 JarvisTopBar(
-                    title = "About JARVIS",
+                    title = "About Lucky",
                     subtitle = "BUILD 1.0 • OFFLINE VOICE ENGINE",
                     onBack = onBack,
                 )
@@ -548,7 +557,7 @@ fun AboutScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 JarvisHudCard(borderColor = JarvisCyan.copy(alpha = 0.5f)) {
-                    Text("JARVIS Hands-Free Voice Assistant", style = MaterialTheme.typography.headlineMedium, color = JarvisCyan)
+                    Text("Lucky Hands-Free Voice Assistant", style = MaterialTheme.typography.headlineMedium, color = JarvisCyan)
                     Spacer(Modifier.height(6.dp))
                     Text(
                         "Designed for privacy-first, zero-subscription hands-free Android control across English, Hindi, and Hinglish.",
@@ -562,14 +571,14 @@ fun AboutScreen(
                     Text("• Sherpa-ONNX Zipformer KWS Adapter (Apache-2.0)", style = MaterialTheme.typography.bodyMedium)
                     Text("• Android AccessibilityService + TYPE_ACCESSIBILITY_OVERLAY", style = MaterialTheme.typography.bodyMedium)
                     Text("• Room Database + Jetpack DataStore + Hilt DI", style = MaterialTheme.typography.bodyMedium)
-                    Text("• Jetpack Compose Material 3 Dark HUD", style = MaterialTheme.typography.bodyMedium)
+                    Text("• Jetpack Compose Material 3 Theme", style = MaterialTheme.typography.bodyMedium)
                 }
                 JarvisHudCard {
                     Text("ANDROID PLATFORM NOTES", style = MaterialTheme.typography.labelSmall, color = JarvisAmber)
                     Spacer(Modifier.height(6.dp))
                     Text(
                         "• Mixed-language Hinglish recognition works best with Vosk English-India (en-IN) paired with our Hinglish normalizer.\n" +
-                            "• Third-party apps like Instagram and WhatsApp update UI labels occasionally; JARVIS verifies selectors dynamically and never hardcodes credentials or bypasses OS security prompts.\n" +
+                            "• Third-party apps like Instagram and WhatsApp update UI labels occasionally; Lucky verifies selectors dynamically and never hardcodes credentials or bypasses OS security prompts.\n" +
                             "• Lock-screen background wake-word bypass is restricted by Android OS security policies.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = JarvisTextSecondary,

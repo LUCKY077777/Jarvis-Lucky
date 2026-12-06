@@ -9,6 +9,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
 
     <!-- Optional: Only used for user-initiated offline speech model ZIP downloads -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -67,7 +69,19 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- Digital Assistant / Assist Intent Support -->
+        </activity>
+
+        <!-- Translucent Lock Screen, Home Screen, Widget, Tile & Assist Voice Popup -->
+        <activity
+            android:name="com.lucky.jarvis.ui.overlay.AssistantPopupActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:launchMode="singleInstance"
+            android:showWhenLocked="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Jarvis.OverlayPopup"
+            android:turnScreenOn="true">
             <intent-filter>
                 <action android:name="android.intent.action.ASSIST" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -98,6 +112,42 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/jarvis_accessibility_service" />
         </service>
+
+        <!-- Notification Memory Listener (Strict local OTP exclusion) -->
+        <service
+            android:name="com.lucky.jarvis.services.JarvisNotificationListenerService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <!-- Quick Settings Tile for Shade / Lock Screen Launch -->
+        <service
+            android:name="com.lucky.jarvis.services.JarvisQuickSettingsTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_jarvis_mic"
+            android:label="@string/qs_tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <!-- Home Screen & Keyguard Widget -->
+        <receiver
+            android:name="com.lucky.jarvis.widget.JarvisWidgetProvider"
+            android:exported="true"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/jarvis_widget_info" />
+        </receiver>
     </application>
 
 </manifest>

@@ -6,8 +6,8 @@ sealed interface JarvisRoute {
     @Serializable data object Splash : JarvisRoute
     @Serializable data object Welcome : JarvisRoute
     @Serializable data object Onboarding : JarvisRoute
-    @Serializable data object PermissionSetup : JarvisRoute
-    @Serializable data object OfflineModelSetup : JarvisRoute
+    @Serializable data class PermissionSetup(val fromSetup: Boolean = false) : JarvisRoute
+    @Serializable data class OfflineModelSetup(val fromSetup: Boolean = false) : JarvisRoute
     @Serializable data object Dashboard : JarvisRoute
     @Serializable data object VoiceCommand : JarvisRoute
     @Serializable data object SupportedCommands : JarvisRoute

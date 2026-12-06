@@ -1,5 +1,9 @@
 package com.lucky.jarvis.ui.screens
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -25,13 +29,17 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.ListAlt
 import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RecordVoiceOver
@@ -66,6 +74,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -81,6 +90,7 @@ import com.example.ui.theme.JarvisSurfaceBorder
 import com.example.ui.theme.JarvisSurfaceElevated
 import com.example.ui.theme.JarvisTextSecondary
 import com.lucky.jarvis.domain.model.AssistantOrbState
+import com.lucky.jarvis.domain.model.StepExecutionStatus
 import com.lucky.jarvis.ui.animations.AudioWaveformView
 import com.lucky.jarvis.ui.animations.JarvisCoreOrb
 import com.lucky.jarvis.ui.components.ConfirmationBanner
@@ -97,6 +107,7 @@ fun DashboardScreen(
     viewModel: JarvisViewModel,
     onNavigate: (JarvisRoute) -> Unit,
 ) {
+    val context = LocalContext.current
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val orbState by viewModel.orbState.collectAsStateWithLifecycle()
     val statusHeadline by viewModel.statusHeadline.collectAsStateWithLifecycle()
@@ -106,12 +117,47 @@ fun DashboardScreen(
     val isWakeRunning by viewModel.isWakeLoopRunning.collectAsStateWithLifecycle()
     val isPaused by viewModel.isPaused.collectAsStateWithLifecycle()
     val pendingConfirmation by viewModel.pendingConfirmation.collectAsStateWithLifecycle()
+    val stepProgress by viewModel.stepProgress.collectAsStateWithLifecycle()
     val audioLevel by viewModel.audioLevel.collectAsStateWithLifecycle()
     val waveformBars by viewModel.waveformBars.collectAsStateWithLifecycle()
     val accessibilityConnected by viewModel.accessibilityConnected.collectAsStateWithLifecycle()
+    val floatingHudVisible by viewModel.floatingHudVisible.collectAsStateWithLifecycle()
+    val numbersVisible by viewModel.numbersOverlayVisible.collectAsStateWithLifecycle()
     val activeWakeEngine by viewModel.activeWakeEngine.collectAsStateWithLifecycle()
 
     var showHubSheet by remember { mutableStateOf(false) }
+    var quickCommand by remember { mutableStateOf("") }
+    var pendingActionAfterMicPerm by remember { mutableStateOf<String?>(null) }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+    ) { results ->
+        viewModel.refreshPermissions()
+        val micGranted = results[Manifest.permission.RECORD_AUDIO] == true || viewModel.permissionManager.hasRecordAudio()
+        if (micGranted) {
+            when (pendingActionAfterMicPerm) {
+                "wake" -> viewModel.toggleWakeListeningService(true)
+                "speak" -> viewModel.triggerManualMic()
+            }
+        }
+        pendingActionAfterMicPerm = null
+    }
+
+    fun requestMicAndRun(action: String) {
+        if (viewModel.permissionManager.hasRecordAudio()) {
+            if (action == "wake") viewModel.toggleWakeListeningService(true)
+            else viewModel.triggerManualMic()
+        } else {
+            pendingActionAfterMicPerm = action
+            val perms = buildList {
+                add(Manifest.permission.RECORD_AUDIO)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    add(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }.toTypedArray()
+            permissionLauncher.launch(perms)
+        }
+    }
 
     val orbColor = when (orbState) {
         AssistantOrbState.IDLE -> JarvisCyan
@@ -168,8 +214,13 @@ fun DashboardScreen(
                         color = if (isWakeRunning) JarvisGreen else JarvisTextSecondary,
                     )
                     StatusPill(
-                        label = if (accessibilityConnected) "ACCESSIBILITY: ACTIVE" else "ACCESSIBILITY: OFF",
+                        label = if (accessibilityConnected) "ACCESSIBILITY: ACTIVE" else "ACCESSIBILITY: TAP TO ENABLE",
                         color = if (accessibilityConnected) JarvisCyan else JarvisAmber,
+                        modifier = if (!accessibilityConnected) {
+                            Modifier.clickable {
+                                context.startActivity(viewModel.permissionManager.buildAccessibilitySettingsIntent())
+                            }
+                        } else Modifier,
                     )
                 }
 
@@ -178,8 +229,8 @@ fun DashboardScreen(
                     orbState = orbState,
                     audioLevel = audioLevel,
                     reducedMotion = prefs.reducedMotion,
-                    onClick = { viewModel.triggerManualMic() },
-                    orbSize = 210.dp,
+                    onClick = { requestMicAndRun("speak") },
+                    orbSize = 200.dp,
                 )
 
                 Text(
@@ -203,6 +254,31 @@ fun DashboardScreen(
                         onConfirm = { viewModel.respondToConfirmation(true) },
                         onCancel = { viewModel.respondToConfirmation(false) },
                     )
+                }
+
+                // Multi-step execution progress tracker
+                if (stepProgress.isNotEmpty()) {
+                    JarvisHudCard(borderColor = JarvisPurple.copy(alpha = 0.5f)) {
+                        Text("EXECUTION PIPELINE", style = MaterialTheme.typography.labelSmall, color = JarvisPurple)
+                        Spacer(Modifier.height(6.dp))
+                        stepProgress.forEach { step ->
+                            val (icon, tint) = when (step.status) {
+                                StepExecutionStatus.DONE -> Icons.Default.CheckCircle to JarvisGreen
+                                StepExecutionStatus.FAILED -> Icons.Default.Error to JarvisRed
+                                StepExecutionStatus.RUNNING, StepExecutionStatus.WAITING_CONFIRMATION ->
+                                    Icons.Default.HourglassTop to JarvisAmber
+                                StepExecutionStatus.PENDING -> Icons.Default.HourglassTop to JarvisTextSecondary
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(vertical = 2.dp),
+                            ) {
+                                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(step.label, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
                 }
 
                 // Live Transcription & Assistant Response Card
@@ -233,6 +309,37 @@ fun DashboardScreen(
                     )
                 }
 
+                // Inline Quick Command Bar (works anytime via keyboard or emulator!)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = quickCommand,
+                        onValueChange = { quickCommand = it },
+                        placeholder = { Text("Type command e.g. 'Volume badhao' or '15% of 2400'") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("dashboard_quick_command_input"),
+                    )
+                    FilledTonalButton(
+                        onClick = {
+                            if (quickCommand.isNotBlank()) {
+                                viewModel.submitCommand(quickCommand)
+                                quickCommand = ""
+                            }
+                        },
+                        enabled = quickCommand.isNotBlank(),
+                        modifier = Modifier
+                            .height(54.dp)
+                            .testTag("dashboard_quick_send_button"),
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Run command")
+                    }
+                }
+
                 // Primary Controls: Listening Toggle + Manual Mic + Pause/Resume + Emergency Stop
                 JarvisHudCard {
                     Row(
@@ -250,7 +357,9 @@ fun DashboardScreen(
                         }
                         Switch(
                             checked = isWakeRunning,
-                            onCheckedChange = { viewModel.toggleWakeListeningService(it) },
+                            onCheckedChange = { enable ->
+                                if (enable) requestMicAndRun("wake") else viewModel.toggleWakeListeningService(false)
+                            },
                             modifier = Modifier.testTag("wake_listening_switch"),
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = JarvisBackground,
@@ -264,7 +373,7 @@ fun DashboardScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Button(
-                            onClick = { viewModel.triggerManualMic() },
+                            onClick = { requestMicAndRun("speak") },
                             modifier = Modifier
                                 .weight(1.3f)
                                 .height(48.dp)
@@ -303,13 +412,27 @@ fun DashboardScreen(
                     }
                 }
 
-                // Quick Action Strip
+                // Quick Action Strip (including live Floating HUD & Number Overlay toggles)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    if (accessibilityConnected) {
+                        QuickActionChip(
+                            label = if (floatingHudVisible) "Hide Floating HUD" else "Floating HUD",
+                            icon = Icons.Default.Layers,
+                        ) {
+                            viewModel.toggleFloatingHud(!floatingHudVisible)
+                        }
+                        QuickActionChip(
+                            label = if (numbersVisible) "Hide Numbers" else "Show Numbers",
+                            icon = Icons.Default.GridOn,
+                        ) {
+                            viewModel.toggleNumberOverlay(!numbersVisible)
+                        }
+                    }
                     QuickActionChip("Command Console", Icons.Default.Keyboard) {
                         onNavigate(JarvisRoute.VoiceCommand)
                     }
@@ -323,7 +446,7 @@ fun DashboardScreen(
                         onNavigate(JarvisRoute.AppShortcuts)
                     }
                     QuickActionChip("Offline Models", Icons.Default.CloudDownload) {
-                        onNavigate(JarvisRoute.OfflineModelSetup)
+                        onNavigate(JarvisRoute.OfflineModelSetup(fromSetup = false))
                     }
                 }
 
@@ -352,10 +475,10 @@ fun DashboardScreen(
                     modifier = Modifier.padding(bottom = 8.dp),
                 )
                 HubMenuRow("Permissions Dashboard", Icons.Default.Security) {
-                    showHubSheet = false; onNavigate(JarvisRoute.PermissionSetup)
+                    showHubSheet = false; onNavigate(JarvisRoute.PermissionSetup(fromSetup = false))
                 }
                 HubMenuRow("Offline Speech & KWS Models", Icons.Default.CloudDownload) {
-                    showHubSheet = false; onNavigate(JarvisRoute.OfflineModelSetup)
+                    showHubSheet = false; onNavigate(JarvisRoute.OfflineModelSetup(fromSetup = false))
                 }
                 HubMenuRow("Voice & Language Settings", Icons.Default.RecordVoiceOver) {
                     showHubSheet = false; onNavigate(JarvisRoute.VoiceSettings)
@@ -430,9 +553,12 @@ fun VoiceCommandScreen(
         "Open Instagram, search lucky_jogi and follow him",
         "Send a message to Rahul on WhatsApp saying I will reach in 10 minutes",
         "YouTube par Arijit Singh search karo",
+        "Calculate 15 percent of 2400",
+        "Convert 10 km to miles",
+        "Read screen",
+        "Show floating HUD",
         "Volume badhao",
         "Show numbers",
-        "Tell current time",
         "Study mode",
     )
 
@@ -574,33 +700,34 @@ fun SupportedCommandsScreen(
                 "Open Instagram, search lucky_jogi and follow him" to "Multi-step search + confirmation-gated follow",
                 "Open my Instagram profile" to "Navigates to your Profile tab",
                 "Open Reels / Next reel / Previous reel" to "Hands-free Reels navigation",
-                "Open comments" to "Opens comments on current post/reel",
+                "Open comments / Like reel" to "Opens comments or likes current post",
             ),
-            "WhatsApp Automation" to listOf(
+            "WhatsApp, Calls & SMS" to listOf(
                 "Send a message to Rahul on WhatsApp saying I will reach in 10 minutes" to "Composes & asks confirmation before sending",
                 "Open Rahul's chat" to "Searches and opens contact chat",
-                "Send this message" to "Confirms sending typed draft",
+                "Send SMS to 9876543210 saying Hello" to "Opens pre-filled SMS draft",
+                "Dial 9876543210" to "Opens phone dialer safely",
             ),
             "YouTube & Browser" to listOf(
                 "YouTube par Arijit Singh search karo" to "Searches YouTube in Hinglish",
-                "Play first result" to "Plays top search result",
+                "Play first result / Like video / Fullscreen / Captions on" to "Plays & controls YouTube UI",
                 "Pause video / Resume video / Next video / Skip forward 10 seconds" to "Media transport control",
-                "Search on Google for offline AI" to "Opens Google search in Chrome",
-                "Open website wikipedia.org" to "Opens URL directly",
+                "Search on Google for offline AI / Open website wikipedia.org" to "Chrome search & direct URL",
             ),
-            "Universal Screen Control" to listOf(
+            "Universal Screen & Floating HUD" to listOf(
+                "Show floating HUD / Hide floating HUD" to "Cross-app draggable JARVIS pill",
+                "Read screen / Screen padho / List buttons" to "Speaks visible screen labels",
                 "Show numbers / Tap number 5 / Hide numbers" to "Voice Access-style numbered overlays",
                 "Show grid / Tap 4 / Hide grid" to "3x4 coordinate grid overlay",
-                "Scroll down / Neeche scroll karo / Scroll up" to "Vertical scrolling",
-                "Swipe left / Swipe right / Click Search" to "Gestures and label clicking",
-                "Go back / Home screen pe jao / Recent apps" to "Global Android navigation",
+                "Scroll down / Neeche scroll karo / Scroll up / Swipe left" to "Scrolling and swiping",
                 "Start typing / Select all / Delete last word / Clear text / Stop typing" to "Hands-free dictation & editing",
             ),
-            "System Controls & Safety" to listOf(
-                "Volume badhao / Volume kam karo / Set volume to 50 percent / Mute" to "Media volume control",
-                "Flashlight on / Flashlight off" to "Device torch control",
-                "Open Wi-Fi settings / Bluetooth settings / Battery settings" to "Quick settings panels",
-                "Show battery percentage / Tell current time / Tell current date" to "Instant spoken status",
+            "System, Math & Utilities" to listOf(
+                "Calculate 25 times 48 / What is 15 percent of 2400" to "Instant offline arithmetic & percentages",
+                "Convert 10 km to miles / Convert 100 fahrenheit to celsius" to "Offline unit conversion",
+                "Volume badhao / Set volume to 50 percent / Silent mode / Vibrate mode" to "Audio & ringer control",
+                "Flashlight on / Flashlight off / Brightness up" to "Hardware & display control",
+                "Show battery percentage / Tell current time / Read clipboard" to "Instant spoken status",
                 "Set an alarm for 7:30 am / Start a timer for 5 minutes" to "Clock integration",
                 "Jarvis stop everything" to "Instant emergency stop",
             ),

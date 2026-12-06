@@ -7,15 +7,20 @@ import androidx.lifecycle.viewModelScope
 import com.lucky.jarvis.accessibility.JarvisAccessibilityService
 import com.lucky.jarvis.automation.AppLauncher
 import com.lucky.jarvis.commands.CommandParser
+import com.lucky.jarvis.core.memory.CalendarAndNotificationHelper
+import com.lucky.jarvis.core.memory.CapturedNotificationSummary
 import com.lucky.jarvis.core.permissions.JarvisPermissionManager
 import com.lucky.jarvis.data.database.AppAliasEntity
+import com.lucky.jarvis.data.database.ChatMessageEntity
 import com.lucky.jarvis.data.database.CommandHistoryEntity
 import com.lucky.jarvis.data.database.CustomCommandEntity
+import com.lucky.jarvis.data.database.MemoryItemEntity
 import com.lucky.jarvis.data.database.OfflineModelEntity
 import com.lucky.jarvis.data.preferences.JarvisPreferences
 import com.lucky.jarvis.data.preferences.JarvisPreferencesRepository
 import com.lucky.jarvis.data.repository.JarvisRepository
 import com.lucky.jarvis.domain.model.AssistantOrbState
+import com.lucky.jarvis.domain.model.CommandExecutionStepUi
 import com.lucky.jarvis.domain.model.CustomCommandAction
 import com.lucky.jarvis.domain.model.InstalledAppInfo
 import com.lucky.jarvis.domain.model.ParsedCommand
@@ -50,6 +55,7 @@ class JarvisViewModel @Inject constructor(
     private val wakeWordDetector: WakeWordDetector,
     private val ttsManager: TextToSpeechManager,
     private val commandParser: CommandParser,
+    private val calendarAndNotificationHelper: CalendarAndNotificationHelper,
 ) : ViewModel() {
 
     val preferences: StateFlow<JarvisPreferences> = preferencesRepository.preferences
@@ -67,6 +73,15 @@ class JarvisViewModel @Inject constructor(
     val offlineModels: StateFlow<List<OfflineModelEntity>> = repository.offlineModels
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val memories: StateFlow<List<MemoryItemEntity>> = repository.memories
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val chatMessages: StateFlow<List<ChatMessageEntity>> = repository.chatMessages
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val recentNotifications: StateFlow<List<CapturedNotificationSummary>> =
+        calendarAndNotificationHelper.recentNotifications
+
     val orbState: StateFlow<AssistantOrbState> = voiceSessionManager.orbState
     val statusHeadline: StateFlow<String> = voiceSessionManager.statusHeadline
     val liveTranscript: StateFlow<String> = voiceSessionManager.liveTranscript
@@ -75,6 +90,7 @@ class JarvisViewModel @Inject constructor(
     val isWakeLoopRunning: StateFlow<Boolean> = voiceSessionManager.isWakeLoopRunning
     val isPaused: StateFlow<Boolean> = voiceSessionManager.isPaused
     val pendingConfirmation: StateFlow<PendingConfirmation?> = voiceSessionManager.pendingConfirmation
+    val stepProgress: StateFlow<List<CommandExecutionStepUi>> = voiceSessionManager.stepProgress
 
     val audioLevel: StateFlow<Float> = audioRecorder.audioLevel
     val waveformBars: StateFlow<List<Float>> = audioRecorder.waveformBars
@@ -87,6 +103,7 @@ class JarvisViewModel @Inject constructor(
     val currentActivePackage: StateFlow<String> = JarvisAccessibilityService.currentPackage
     val numbersOverlayVisible: StateFlow<Boolean> = JarvisAccessibilityService.numbersVisible
     val gridOverlayVisible: StateFlow<Boolean> = JarvisAccessibilityService.gridVisible
+    val floatingHudVisible: StateFlow<Boolean> = JarvisAccessibilityService.floatingHudVisible
 
     private val _permissions = MutableStateFlow(permissionManager.getPermissionDashboardItems())
     val permissions: StateFlow<List<PermissionStatusItem>> = _permissions.asStateFlow()
@@ -96,6 +113,9 @@ class JarvisViewModel @Inject constructor(
 
     private val _modelActionMessage = MutableStateFlow<String?>(null)
     val modelActionMessage: StateFlow<String?> = _modelActionMessage.asStateFlow()
+
+    private val _briefingText = MutableStateFlow<String?>(null)
+    val briefingText: StateFlow<String?> = _briefingText.asStateFlow()
 
     init {
         refreshInstalledApps()
@@ -142,16 +162,15 @@ class JarvisViewModel @Inject constructor(
     }
 
     fun triggerManualMic() {
-        voiceSessionManager.triggerManualListening()
+        voiceSessionManager.triggerManualListening(showOverlay = false)
     }
 
     fun submitCommand(text: String) {
         voiceSessionManager.submitTypedOrVoiceCommand(text)
     }
 
-    fun previewParsedCommand(text: String): ParsedCommand {
-        return commandParser.parse(text, customCommands.value)
-    }
+    fun previewParsedCommand(text: String): ParsedCommand =
+        commandParser.parse(text, customCommands.value)
 
     fun respondToConfirmation(confirm: Boolean) {
         voiceSessionManager.respondToPendingConfirmation(confirm)
@@ -159,6 +178,63 @@ class JarvisViewModel @Inject constructor(
 
     fun emergencyStop() {
         voiceSessionManager.emergencyStop()
+    }
+
+    // Memory & Briefing Actions
+    fun addMemoryItem(title: String, content: String, isPlan: Boolean, timeLabel: String = "") {
+        if (title.isBlank()) return
+        viewModelScope.launch {
+            repository.addMemory(
+                title = title,
+                content = content.ifBlank { if (isPlan) "Planned for today" else "Saved note" },
+                source = if (isPlan) "REMINDER" else "USER",
+                category = if (isPlan) "PLAN" else "MEMORY",
+                dueTimeLabel = timeLabel,
+            )
+        }
+    }
+
+    fun toggleMemoryPinned(item: MemoryItemEntity) {
+        viewModelScope.launch { repository.toggleMemoryPinned(item) }
+    }
+
+    fun deleteMemory(id: Long) {
+        viewModelScope.launch { repository.deleteMemory(id) }
+    }
+
+    fun refreshMemorySources() {
+        viewModelScope.launch {
+            if (preferences.value.memoryCalendarEnabled && permissionManager.hasReadCalendar()) {
+                calendarAndNotificationHelper.syncTodayCalendarToMemory()
+            }
+        }
+    }
+
+    fun setMemorySourceEnabled(source: String, enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setMemorySourceEnabled(source, enabled)
+            if (source.equals("CALENDAR", true) && enabled && permissionManager.hasReadCalendar()) {
+                calendarAndNotificationHelper.syncTodayCalendarToMemory()
+            }
+        }
+    }
+
+    fun generateAndSpeakBriefing(speakAloud: Boolean = true) {
+        viewModelScope.launch {
+            val text = calendarAndNotificationHelper.buildMorningBriefing(preferences.value)
+            _briefingText.value = text
+            if (speakAloud) {
+                ttsManager.speakAsync(text, preferences.value)
+            }
+        }
+    }
+
+    fun dismissBriefingDialog() {
+        _briefingText.value = null
+    }
+
+    fun clearChatMessages() {
+        viewModelScope.launch { repository.clearChatHistory() }
     }
 
     fun downloadModel(model: OfflineModelEntity) {
@@ -236,6 +312,10 @@ class JarvisViewModel @Inject constructor(
         viewModelScope.launch { repository.clearHistory() }
     }
 
+    fun updateUserProfile(userName: String, assistantName: String) {
+        viewModelScope.launch { preferencesRepository.updateUserProfile(userName, assistantName) }
+    }
+
     fun updateVoiceSettings(
         assistantName: String,
         userName: String,
@@ -294,6 +374,42 @@ class JarvisViewModel @Inject constructor(
         viewModelScope.launch { preferencesRepository.setContinuousConversationMode(enabled) }
     }
 
+    fun setDarkThemeEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setDarkThemeEnabled(enabled) }
+    }
+
+    fun setUiAutomationEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setUiAutomationEnabled(enabled) }
+    }
+
+    fun setWebSearchEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setWebSearchEnabled(enabled) }
+    }
+
+    fun setAutoMemoriesEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setAutoMemoriesEnabled(enabled) }
+    }
+
+    fun setReplySuggestionsEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setReplySuggestionsEnabled(enabled) }
+    }
+
+    fun setHapticFeedbackEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setHapticFeedbackEnabled(enabled) }
+    }
+
+    fun setMorningWeatherEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setMorningWeatherEnabled(enabled) }
+    }
+
+    fun setMorningDropEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setMorningDropEnabled(enabled) }
+    }
+
+    fun setLockScreenPopupEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setLockScreenPopupEnabled(enabled) }
+    }
+
     fun setReducedMotion(enabled: Boolean) {
         viewModelScope.launch { preferencesRepository.setReducedMotion(enabled) }
     }
@@ -318,5 +434,11 @@ class JarvisViewModel @Inject constructor(
     fun toggleGridOverlay(show: Boolean) {
         val svc = JarvisAccessibilityService.instance ?: return
         if (show) svc.showGrid() else svc.hideGrid()
+    }
+
+    fun toggleFloatingHud(show: Boolean) {
+        viewModelScope.launch { preferencesRepository.setFloatingHudEnabled(show) }
+        val svc = JarvisAccessibilityService.instance ?: return
+        if (show) svc.showFloatingHud() else svc.hideFloatingHud()
     }
 }

@@ -11,6 +11,7 @@ import androidx.core.app.NotificationCompat
 import com.example.MainActivity
 import com.example.R
 import com.lucky.jarvis.services.VoiceForegroundService
+import com.lucky.jarvis.ui.overlay.AssistantPopupActivity
 
 object JarvisNotificationHelper {
     const val VOICE_CHANNEL_ID = "jarvis_voice_channel"
@@ -26,6 +27,7 @@ object JarvisNotificationHelper {
             ).apply {
                 description = context.getString(R.string.voice_service_channel_desc)
                 setShowBadge(false)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
             manager.createNotificationChannel(channel)
         }
@@ -63,22 +65,22 @@ object JarvisNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val listenNowIntent = PendingIntent.getService(
+        // Opens sleek popup over Lock Screen or Home Screen immediately
+        val listenNowIntent = PendingIntent.getActivity(
             context,
             3,
-            Intent(context, VoiceForegroundService::class.java).apply {
-                action = VoiceForegroundService.ACTION_MANUAL_LISTEN
-            },
+            AssistantPopupActivity.createIntent(context, autoListen = true),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
         return NotificationCompat.Builder(context, VOICE_CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher_round)
-            .setContentTitle("JARVIS Voice Core")
+            .setContentTitle("Lucky Voice Core")
             .setContentText(statusText)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(openAppIntent)
             .addAction(0, "Listen", listenNowIntent)
             .addAction(0, if (isPaused) "Resume" else "Pause", pauseResumeActionIntent)

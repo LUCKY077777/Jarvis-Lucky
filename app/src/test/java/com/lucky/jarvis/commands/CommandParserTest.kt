@@ -139,4 +139,56 @@ class CommandParserTest {
         assertEquals(CommandActionType.TAP_NUMBER, tap.steps.first().action)
         assertEquals("5", tap.steps.first().value)
     }
+
+    @Test
+    fun `parses math conversions, screen reader, floating hud, sms, and fuzzy errors`() {
+        val math = parser.parse("What is 15 percent of 2400")
+        assertEquals(CommandActionType.CALCULATE_MATH, math.steps.first().action)
+
+        val convert = parser.parse("Convert 10 km to miles")
+        assertEquals(CommandActionType.CALCULATE_MATH, convert.steps.first().action)
+
+        val read = parser.parse("Screen padho")
+        assertEquals(CommandActionType.READ_SCREEN, read.steps.first().action)
+
+        val hud = parser.parse("Show floating HUD")
+        assertEquals(CommandActionType.TOGGLE_FLOATING_HUD, hud.steps.first().action)
+        assertEquals("on", hud.steps.first().value)
+
+        val sms = parser.parse("Send SMS to 9876543210 saying Running late")
+        assertEquals(CommandActionType.SEND_SMS_DRAFT, sms.steps.first().action)
+        assertEquals("9876543210", sms.steps.first().value)
+
+        val fuzzy = parser.parse("scrol dawn")
+        assertEquals(CommandActionType.SCROLL_DOWN, fuzzy.steps.first().action)
+    }
+
+    @Test
+    fun `parses memory, briefing, lofi music, and capabilities commands`() {
+        val rem = parser.parse("Hey Jarvis, remember my bike is parked at Gate 2")
+        assertEquals(CommandActionType.REMEMBER_FACT, rem.steps.first().action)
+        assertEquals("my bike is parked at gate 2", rem.steps.first().value)
+
+        val recall = parser.parse("What do you know about me")
+        assertEquals(CommandActionType.RECALL_MEMORIES, recall.steps.first().action)
+
+        val brief = parser.parse("Catch me up on today")
+        assertEquals(CommandActionType.MORNING_BRIEFING, brief.steps.first().action)
+
+        val lofi = parser.parse("Play lo-fi music")
+        assertEquals(CommandActionType.PLAY_LOFI_MUSIC, lofi.steps.first().action)
+
+        val caps = parser.parse("What can you do")
+        assertEquals(CommandActionType.EXPLAIN_CAPABILITIES, caps.steps.first().action)
+    }
+
+    @Test
+    fun `strips Hey Lucky and Lucky wake prefixes cleanly`() {
+        val openWa = parser.parse("Hey Lucky, open WhatsApp")
+        assertEquals("whatsapp", openWa.application)
+        assertEquals(CommandActionType.OPEN_APP, openWa.steps.first().action)
+
+        val lofi = parser.parse("Lucky play lo-fi music")
+        assertEquals(CommandActionType.PLAY_LOFI_MUSIC, lofi.steps.first().action)
+    }
 }

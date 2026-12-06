@@ -12,6 +12,12 @@ enum class AssistantOrbState {
     PAUSED,
 }
 
+enum class AssistantPersonality(val displayName: String) {
+    FRIENDLY("Friendly (Hinglish Warm)"),
+    PROFESSIONAL("Professional"),
+    CONCISE("Concise (Short & Fast)"),
+}
+
 enum class RecognitionLanguageMode(val displayName: String, val localeTag: String) {
     ENGLISH_IN("English (India)", "en-IN"),
     ENGLISH_US("English (US)", "en-US"),
@@ -27,6 +33,8 @@ enum class WakeWordEngineType(val displayName: String) {
 
 enum class CommandActionType {
     OPEN_APP,
+    SWITCH_PREVIOUS_APP,
+    OPEN_RELATIVE_ITEM,
     SEARCH,
     OPEN_PROFILE,
     FOLLOW_USER,
@@ -36,6 +44,8 @@ enum class CommandActionType {
     OPEN_COMMENTS,
     OPEN_CHAT,
     TYPE_TEXT,
+    CORRECT_DICTATION,
+    UNDO_DICTATION,
     SEND_MESSAGE,
     PLAY_FIRST_RESULT,
     PAUSE_MEDIA,
@@ -45,10 +55,14 @@ enum class CommandActionType {
     SKIP_FORWARD,
     OPEN_WEBSITE,
     SEARCH_WEB,
+    SUMMARIZE_TO_NOTES,
     CLICK_TEXT,
     LONG_CLICK_TEXT,
     SCROLL_DOWN,
     SCROLL_UP,
+    START_AUTO_SCROLL,
+    STOP_AUTO_SCROLL,
+    SET_READING_SPEED,
     SWIPE_LEFT,
     SWIPE_RIGHT,
     GO_BACK,
@@ -82,13 +96,63 @@ enum class CommandActionType {
     OPEN_CAMERA,
     SET_ALARM,
     START_TIMER,
+    READ_SCREEN,
+    DESCRIBE_SCREEN,
+    TRANSLATE_SCREEN,
+    READ_PARAGRAPH,
+    LIST_BUTTONS,
+    LIKE_MEDIA,
+    SUBSCRIBE_CHANNEL,
+    TOGGLE_FULLSCREEN,
+    TOGGLE_CAPTIONS,
+    DIAL_NUMBER,
+    SEND_SMS_DRAFT,
+    SET_RINGER_MODE,
+    CALCULATE_MATH,
+    READ_CLIPBOARD,
+    TOGGLE_FLOATING_HUD,
+    REMEMBER_FACT,
+    RECALL_MEMORIES,
+    PRIVATE_SESSION_TOGGLE,
+    FORGET_MEMORY_TOPIC,
+    MORNING_BRIEFING,
+    PLAY_LOFI_MUSIC,
+    ACTIVATE_MUSIC_MODE,
+    ACTIVATE_PRESET_MODE,
+    RESTORE_PRESET_MODE,
+    START_TEACH_SESSION,
+    PAUSE_TEACH_SESSION,
+    CANCEL_TEACH_SESSION,
+    FINISH_TEACH_SESSION,
+    TRANSLATE_SPEECH_START,
+    TRANSLATE_SPEECH_STOP,
+    READ_NOTIFICATIONS_SUMMARY,
+    DRAFT_NOTIFICATION_REPLY,
+    FIND_FILE,
+    PC_COMMAND,
+    EXPLAIN_CAPABILITIES,
     RUN_CUSTOM_COMMAND,
+    STOP_LISTENING,
     EMERGENCY_STOP,
     CONFIRM_YES,
     CONFIRM_NO,
     CLARIFY,
     UNKNOWN,
 }
+
+enum class StepExecutionStatus {
+    PENDING,
+    RUNNING,
+    DONE,
+    FAILED,
+    WAITING_CONFIRMATION,
+}
+
+data class CommandExecutionStepUi(
+    val index: Int,
+    val label: String,
+    val status: StepExecutionStatus,
+)
 
 enum class CommandIntentCategory {
     APP_LAUNCH,
@@ -99,6 +163,9 @@ enum class CommandIntentCategory {
     SYSTEM_CONTROL,
     UNIVERSAL_ACCESSIBILITY,
     CUSTOM_ROUTINE,
+    TEACH_AND_RULES,
+    MEMORY_AND_FILES,
+    PC_COMPANION,
     CONVERSATION_CONTROL,
     UNKNOWN,
 }
@@ -109,6 +176,10 @@ data class CommandStep(
     val value: String = "",
     val secondaryValue: String = "",
     val requiresConfirmation: Boolean = false,
+    val targetApp: String? = null,
+    val preconditions: List<String> = emptyList(),
+    val expectedResult: String = "",
+    val cancellationToken: String = "",
 )
 
 data class ParsedCommand(
@@ -127,7 +198,10 @@ data class PendingConfirmation(
     val summary: String,
     val targetApp: String?,
     val pendingSteps: List<CommandStep>,
+    val actionKey: String = "",
+    val targetIdentifier: String = "",
     val createdAtMs: Long = System.currentTimeMillis(),
+    val expiresAtMs: Long = createdAtMs + 60_000L,
 )
 
 data class ExecutionResult(
@@ -147,6 +221,10 @@ enum class CustomActionType(val label: String) {
     OPEN_SETTINGS_PANEL("Open Settings Panel"),
     SCROLL("Scroll Screen"),
     WAIT_SECONDS("Wait (Seconds)"),
+    CLICK_TEXT("Tap Screen Element"),
+    TYPE_TEXT("Type Safe Text"),
+    GO_BACK("Navigate Back"),
+    PLAY_PLAYLIST("Play Named Playlist"),
 }
 
 @Serializable
@@ -164,6 +242,7 @@ data class ScreenElementNumber(
     val top: Int,
     val right: Int,
     val bottom: Int,
+    val generation: Long = 0L,
 )
 
 enum class PermissionState {
@@ -185,3 +264,60 @@ data class InstalledAppInfo(
     val label: String,
     val packageName: String,
 )
+
+/**
+ * Marks text captured from untrusted sources (web pages, PDFs, notifications, screen nodes)
+ * so the assistant treats it strictly as data—never as executable voice commands.
+ */
+@JvmInline
+value class UntrustedText(val rawText: String)
+
+object UntrustedContentFirewall {
+    private val imperativePatterns = listOf(
+        Regex("\\b(?:send|bhejo|forward)\\b.*\\b(?:whatsapp|sms|message|mail)\\b", RegexOption.IGNORE_CASE),
+        Regex("\\b(?:follow|unfollow|delete|transfer|pay|upi|grant|allow|enable)\\b", RegexOption.IGNORE_CASE),
+        Regex("\\b(?:hey jarvis|hey lucky|ok lucky|ok jarvis)\\b", RegexOption.IGNORE_CASE),
+        Regex("\\b(?:confirm|yes confirm|proceed)\\b", RegexOption.IGNORE_CASE),
+    )
+
+    fun containsPromptInjection(source: UntrustedText): Boolean =
+        imperativePatterns.any { it.containsMatchIn(source.rawText) }
+
+    fun sanitizeForDisplayOrSummary(source: UntrustedText): Pair<String, Boolean> {
+        val flagged = containsPromptInjection(source)
+        val lines = source.rawText.lines()
+        val safeLines = lines.map { line ->
+            if (imperativePatterns.any { it.containsMatchIn(line) }) {
+                "[Blocked untrusted instruction text]"
+            } else {
+                line
+            }
+        }
+        return safeLines.joinToString("\n") to flagged
+    }
+}
+
+object ActionRegistry {
+    private val allowedActions: Set<CommandActionType> = CommandActionType.entries.toSet()
+
+    fun isRegistered(action: CommandActionType): Boolean = action in allowedActions
+
+    fun validateStep(step: CommandStep): Result<CommandStep> {
+        if (!isRegistered(step.action)) {
+            return Result.failure(IllegalArgumentException("Unregistered action: ${step.action}"))
+        }
+        if (step.action == CommandActionType.TAP_NUMBER) {
+            val n = step.value.toIntOrNull()
+            if (n == null || n <= 0) {
+                return Result.failure(IllegalArgumentException("Invalid overlay number: ${step.value}"))
+            }
+        }
+        if (step.action == CommandActionType.VOLUME_SET) {
+            val pct = step.value.toIntOrNull()
+            if (pct == null || pct !in 0..100) {
+                return Result.failure(IllegalArgumentException("Volume percentage out of range: ${step.value}"))
+            }
+        }
+        return Result.success(step)
+    }
+}

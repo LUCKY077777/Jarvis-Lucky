@@ -73,9 +73,8 @@ import com.example.ui.theme.JarvisGreen
 import com.example.ui.theme.JarvisPurple
 import com.example.ui.theme.JarvisRed
 import com.example.ui.theme.JarvisTextSecondary
-import com.lucky.jarvis.domain.model.AssistantOrbState
+import androidx.compose.ui.layout.ContentScale
 import com.lucky.jarvis.domain.model.PermissionState
-import com.lucky.jarvis.ui.animations.JarvisCoreOrb
 import com.lucky.jarvis.ui.components.JarvisHudBackground
 import com.lucky.jarvis.ui.components.JarvisHudCard
 import com.lucky.jarvis.ui.components.JarvisTopBar
@@ -102,16 +101,17 @@ fun SplashScreen(
             contentAlignment = Alignment.Center,
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                JarvisCoreOrb(
-                    orbState = AssistantOrbState.PROCESSING,
-                    audioLevel = 0.2f,
-                    reducedMotion = false,
-                    onClick = {},
-                    orbSize = 180.dp,
+                Image(
+                    painter = painterResource(id = R.drawable.lucky_eagle_logo),
+                    contentDescription = "Lucky Eagle Logo",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(164.dp)
+                        .clip(CircleShape),
                 )
-                Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(22.dp))
                 Text(
-                    text = "J.A.R.V.I.S",
+                    text = "LUCKY",
                     style = MaterialTheme.typography.displayLarge,
                     color = JarvisCyan,
                 )
@@ -147,15 +147,16 @@ fun WelcomeScreen(
                 Spacer(Modifier.height(12.dp))
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Image(
-                        painter = painterResource(id = R.drawable.jarvis_orb_icon_1796544140845),
-                        contentDescription = "JARVIS Core Emblem",
+                        painter = painterResource(id = R.drawable.lucky_eagle_logo),
+                        contentDescription = "Lucky Eagle Logo",
+                        contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .size(132.dp)
+                            .size(136.dp)
                             .clip(CircleShape),
                     )
                     Spacer(Modifier.height(20.dp))
                     Text(
-                        text = "WELCOME TO JARVIS",
+                        text = "WELCOME TO LUCKY",
                         style = MaterialTheme.typography.headlineLarge,
                         color = JarvisCyan,
                         textAlign = TextAlign.Center,
@@ -198,7 +199,7 @@ fun WelcomeScreen(
                         contentColor = JarvisBackground,
                     ),
                 ) {
-                    Text("INITIALIZE JARVIS", style = MaterialTheme.typography.labelLarge)
+                    Text("INITIALIZE LUCKY", style = MaterialTheme.typography.labelLarge)
                     Spacer(Modifier.width(8.dp))
                     Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
                 }
@@ -234,8 +235,8 @@ fun OnboardingScreen(
     var page by remember { mutableIntStateOf(0) }
     val pages = listOf(
         Triple(
-            "HEY JARVIS WAKE WORD",
-            "Say \"Hey Jarvis\" anytime listening is active. JARVIS plays an activation chime, responds verbally, and never triggers on its own voice.",
+            "HEY LUCKY WAKE WORD",
+            "Say \"Hey Lucky\" anytime listening is active. Lucky plays an activation chime, responds verbally, and never triggers on its own voice.",
             Icons.Default.RecordVoiceOver,
         ),
         Triple(
@@ -363,6 +364,9 @@ fun PermissionSetupScreen(
     val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         viewModel.refreshPermissions()
     }
+    val calendarLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        viewModel.refreshPermissions()
+    }
 
     JarvisHudBackground {
         Scaffold(
@@ -386,7 +390,7 @@ fun PermissionSetupScreen(
                 item {
                     JarvisHudCard(borderColor = JarvisCyan.copy(alpha = 0.4f)) {
                         Text(
-                            "Why JARVIS asks for these permissions",
+                            "Why Lucky asks for these permissions",
                             style = MaterialTheme.typography.titleMedium,
                             color = JarvisCyan,
                         )
@@ -431,8 +435,11 @@ fun PermissionSetupScreen(
                                         "notifications" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                             notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                         }
+                                        "calendar" -> calendarLauncher.launch(Manifest.permission.READ_CALENDAR)
                                         "camera" -> cameraLauncher.launch(Manifest.permission.CAMERA)
                                         "accessibility" -> context.startActivity(viewModel.permissionManager.buildAccessibilitySettingsIntent())
+                                        "draw_overlays" -> context.startActivity(viewModel.permissionManager.buildOverlaySettingsIntent())
+                                        "notification_listener" -> context.startActivity(viewModel.permissionManager.buildNotificationListenerSettingsIntent())
                                         "write_settings" -> context.startActivity(viewModel.permissionManager.buildWriteSettingsIntent())
                                     }
                                 },
@@ -515,7 +522,7 @@ fun OfflineModelSetupScreen(
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "Download lightweight Apache-2.0 models once for 100% offline 'Hey Jarvis' wake-word detection and English/Hindi speech recognition. If no pack is downloaded, JARVIS automatically falls back to Android's on-device speech recognizer.",
+                            "Download lightweight Apache-2.0 models once for 100% offline 'Hey Lucky' wake-word detection and English/Hindi speech recognition. If no pack is downloaded, Lucky automatically falls back to Android's on-device speech recognizer.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = JarvisTextSecondary,
                         )
@@ -629,7 +636,7 @@ fun OfflineModelSetupScreen(
                                 contentColor = JarvisBackground,
                             ),
                         ) {
-                            Text("ENTER JARVIS HUD")
+                            Text("ENTER LUCKY")
                         }
                     }
                 }

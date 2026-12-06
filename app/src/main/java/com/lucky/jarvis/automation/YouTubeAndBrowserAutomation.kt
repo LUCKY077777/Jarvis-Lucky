@@ -116,6 +116,38 @@ class YouTubeAutomation @Inject constructor(
         return ExecutionResult(true, "Skipped forward.")
     }
 
+    suspend fun likeCurrentVideo(): ExecutionResult {
+        val service = JarvisAccessibilityService.instance
+            ?: return ExecutionResult(false, "Enable JARVIS Accessibility Service to like videos.")
+        val likeBtn = service.findNodeByDescription("like this video")
+            ?: service.findNodeByDescription("Like")
+            ?: service.findNodeByText("Like")
+            ?: return ExecutionResult(false, "Could not find the Like button on screen.")
+        return if (service.clickElement(likeBtn)) ExecutionResult(true, "Liked.")
+        else ExecutionResult(false, "Unable to tap Like.")
+    }
+
+    suspend fun toggleFullscreen(): ExecutionResult {
+        val service = JarvisAccessibilityService.instance
+            ?: return ExecutionResult(false, "Enable JARVIS Accessibility Service to toggle fullscreen.")
+        val btn = service.findNodeByDescription("Enter fullscreen")
+            ?: service.findNodeByDescription("Exit fullscreen")
+            ?: service.findNodeByDescription("Fullscreen")
+            ?: return ExecutionResult(false, "Fullscreen toggle button not visible.")
+        return if (service.clickElement(btn)) ExecutionResult(true, "Toggled fullscreen.")
+        else ExecutionResult(false, "Could not toggle fullscreen.")
+    }
+
+    suspend fun toggleCaptions(): ExecutionResult {
+        val service = JarvisAccessibilityService.instance
+            ?: return ExecutionResult(false, "Enable JARVIS Accessibility Service to toggle captions.")
+        val btn = service.findNodeByDescription("Captions")
+            ?: service.findNodeByDescription("Subtitles")
+            ?: return ExecutionResult(false, "Captions button not visible on player.")
+        return if (service.clickElement(btn)) ExecutionResult(true, "Toggled captions.")
+        else ExecutionResult(false, "Could not toggle captions.")
+    }
+
     private fun dispatchMediaKey(keyCode: Int) {
         val eventTime = SystemClock.uptimeMillis()
         audioManager.dispatchMediaKeyEvent(KeyEvent(eventTime, eventTime, KeyEvent.ACTION_DOWN, keyCode, 0))

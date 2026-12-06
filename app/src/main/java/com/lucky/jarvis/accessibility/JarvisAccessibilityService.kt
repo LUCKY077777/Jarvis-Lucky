@@ -24,6 +24,8 @@ class JarvisAccessibilityService : AccessibilityService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var overlayManager: NumberOverlayManager
+    private lateinit var floatingHudManager: FloatingHudManager
+    private lateinit var popupOverlayManager: AssistantOverlayPopupManager
 
     private var cachedNumberedNodes: List<Pair<ScreenElementNumber, AccessibilityNodeInfo>> = emptyList()
 
@@ -49,12 +51,17 @@ class JarvisAccessibilityService : AccessibilityService() {
 
         private val _lastWindowChangeTimestamp = MutableStateFlow(0L)
         val lastWindowChangeTimestamp: StateFlow<Long> = _lastWindowChangeTimestamp.asStateFlow()
+
+        private val _floatingHudVisible = MutableStateFlow(false)
+        val floatingHudVisible: StateFlow<Boolean> = _floatingHudVisible.asStateFlow()
     }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
         overlayManager = NumberOverlayManager(this)
+        floatingHudManager = FloatingHudManager(this)
+        popupOverlayManager = AssistantOverlayPopupManager(this)
         _isConnected.value = true
         _currentPackage.value = rootInActiveWindow?.packageName?.toString().orEmpty()
     }
@@ -93,6 +100,21 @@ class JarvisAccessibilityService : AccessibilityService() {
 
     fun findNodeByText(text: String, exact: Boolean = false): AccessibilityNodeInfo? =
         AccessibilityNodeFinder.findNodeByText(rootInActiveWindow, text, exact)
+
+    fun findNodeFuzzy(query: String): AccessibilityNodeInfo? =
+        AccessibilityNodeFinder.findNodeByFuzzyText(rootInActiveWindow, query)
+
+    fun readScreenSummary(): String {
+        val texts = getVisibleScreenTexts().take(8)
+        return if (texts.isEmpty()) "No readable text found on this screen."
+        else "Visible on screen: ${texts.joinToString(", ")}."
+    }
+
+    fun listInteractiveLabels(): List<String> =
+        AccessibilityNodeFinder.collectInteractiveElements(rootInActiveWindow)
+            .map { it.first.label }
+            .distinct()
+            .take(10)
 
     fun findNodeById(viewId: String): AccessibilityNodeInfo? =
         AccessibilityNodeFinder.findNodeById(rootInActiveWindow, viewId)
@@ -231,6 +253,53 @@ class JarvisAccessibilityService : AccessibilityService() {
         serviceScope.launch { overlayManager.clearOverlays() }
     }
 
+    fun showFloatingHud() {
+        if (!::floatingHudManager.isInitialized) return
+        _floatingHudVisible.value = true
+        serviceScope.launch {
+            floatingHudManager.show(
+                onToggleNumbers = {
+                    if (_numbersVisible.value) hideNumbers() else showNumbers()
+                },
+                onCloseHud = { hideFloatingHud() },
+            )
+        }
+    }
+
+    fun hideFloatingHud() {
+        _floatingHudVisible.value = false
+        if (::floatingHudManager.isInitialized) {
+            serviceScope.launch { floatingHudManager.hide() }
+        }
+    }
+
+    fun showOrUpdateAssistantPopup(
+        orbState: com.lucky.jarvis.domain.model.AssistantOrbState,
+        audioLevel: Float,
+        liveTranscript: String,
+        assistantResponse: String,
+        micMissing: Boolean,
+        onDismiss: () -> Unit,
+    ) {
+        if (!::popupOverlayManager.isInitialized) return
+        popupOverlayManager.showOrUpdate(
+            useAccessibilityOverlay = true,
+            orbState = orbState,
+            audioLevel = audioLevel,
+            liveTranscript = liveTranscript,
+            assistantResponse = assistantResponse,
+            accessibilityMissing = false,
+            micMissing = micMissing,
+            onDismiss = onDismiss,
+        )
+    }
+
+    fun hideAssistantPopup() {
+        if (::popupOverlayManager.isInitialized) {
+            popupOverlayManager.hide()
+        }
+    }
+
     fun hideAllOverlays() {
         _numbersVisible.value = false
         _gridVisible.value = false
@@ -239,6 +308,8 @@ class JarvisAccessibilityService : AccessibilityService() {
         if (::overlayManager.isInitialized) {
             serviceScope.launch { overlayManager.clearOverlays() }
         }
+        hideAssistantPopup()
+        hideFloatingHud()
     }
 
     suspend fun tapNumber(number: Int): Boolean {

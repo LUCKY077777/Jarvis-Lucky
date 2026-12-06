@@ -81,3 +81,129 @@ interface OfflineModelDao {
     @Query("UPDATE offline_models SET status = :status, progressPercent = :progress, localPath = :localPath WHERE modelId = :modelId")
     suspend fun updateStatus(modelId: String, status: String, progress: Int, localPath: String?)
 }
+
+@Dao
+interface MemoryDao {
+    @Query("SELECT * FROM memories ORDER BY isPinned DESC, createdAt DESC")
+    fun observeAll(): Flow<List<MemoryItemEntity>>
+
+    @Query("SELECT * FROM memories ORDER BY isPinned DESC, createdAt DESC")
+    suspend fun getAllOnce(): List<MemoryItemEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(item: MemoryItemEntity): Long
+
+    @Update
+    suspend fun update(item: MemoryItemEntity)
+
+    @Query("DELETE FROM memories WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM memories WHERE source = :source")
+    suspend fun deleteBySource(source: String)
+
+    @Query("DELETE FROM memories")
+    suspend fun clearAll()
+}
+
+@Dao
+interface ChatMessageDao {
+    @Query("SELECT * FROM chat_messages ORDER BY timestamp ASC, id ASC LIMIT 200")
+    fun observeAll(): Flow<List<ChatMessageEntity>>
+
+    @Query("SELECT COUNT(*) FROM chat_messages")
+    suspend fun count(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(message: ChatMessageEntity): Long
+
+    @Query("DELETE FROM chat_messages")
+    suspend fun clearAll()
+}
+
+@Dao
+interface AutomationRuleDao {
+    @Query("SELECT * FROM automation_rules ORDER BY createdAt DESC")
+    fun observeAll(): Flow<List<AutomationRuleEntity>>
+
+    @Query("SELECT * FROM automation_rules WHERE isEnabled = 1")
+    suspend fun getEnabledOnce(): List<AutomationRuleEntity>
+
+    @Query("SELECT COUNT(*) FROM automation_rules")
+    suspend fun count(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(rule: AutomationRuleEntity): Long
+
+    @Update
+    suspend fun update(rule: AutomationRuleEntity)
+
+    @Query("UPDATE automation_rules SET lastTriggeredAtMs = :triggeredAt WHERE id = :id")
+    suspend fun markTriggered(id: Long, triggeredAt: Long = System.currentTimeMillis())
+
+    @Query("DELETE FROM automation_rules WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}
+
+@Dao
+interface ModePresetDao {
+    @Query("SELECT * FROM mode_presets ORDER BY presetKey ASC")
+    fun observeAll(): Flow<List<ModePresetEntity>>
+
+    @Query("SELECT * FROM mode_presets")
+    suspend fun getAllOnce(): List<ModePresetEntity>
+
+    @Query("SELECT * FROM mode_presets WHERE presetKey = :key LIMIT 1")
+    suspend fun getByKey(key: String): ModePresetEntity?
+
+    @Query("SELECT COUNT(*) FROM mode_presets")
+    suspend fun count(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(presets: List<ModePresetEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(preset: ModePresetEntity)
+}
+
+@Dao
+interface StudySessionDao {
+    @Query("SELECT * FROM study_sessions ORDER BY createdAt DESC LIMIT 50")
+    fun observeAll(): Flow<List<StudySessionEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(session: StudySessionEntity): Long
+
+    @Query("DELETE FROM study_sessions WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}
+
+@Dao
+interface PairedPcDao {
+    @Query("SELECT * FROM paired_pcs ORDER BY lastConnectedMs DESC")
+    fun observeAll(): Flow<List<PairedPcEntity>>
+
+    @Query("SELECT * FROM paired_pcs WHERE isPaired = 1 LIMIT 1")
+    suspend fun getActivePc(): PairedPcEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(pc: PairedPcEntity)
+
+    @Query("DELETE FROM paired_pcs WHERE pcId = :pcId")
+    suspend fun deleteById(pcId: String)
+}
+
+@Dao
+interface SpeakerProfileDao {
+    @Query("SELECT * FROM voice_profiles ORDER BY enrolledAt DESC")
+    fun observeAll(): Flow<List<SpeakerProfileEntity>>
+
+    @Query("SELECT * FROM voice_profiles LIMIT 1")
+    suspend fun getPrimaryProfile(): SpeakerProfileEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(profile: SpeakerProfileEntity)
+
+    @Query("DELETE FROM voice_profiles")
+    suspend fun clearAll()
+}

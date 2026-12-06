@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/jarvis_orb_icon_1796544140845"
+        android:drawable="@drawable/lucky_eagle_logo"
         android:gravity="center" />
 </layer-list>

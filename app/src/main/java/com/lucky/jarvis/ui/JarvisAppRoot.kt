@@ -7,13 +7,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
+import com.example.ui.theme.JarvisTheme
 import com.lucky.jarvis.ui.navigation.JarvisRoute
 import com.lucky.jarvis.ui.screens.AboutScreen
 import com.lucky.jarvis.ui.screens.AccessibilitySettingsScreen
 import com.lucky.jarvis.ui.screens.AppShortcutsScreen
 import com.lucky.jarvis.ui.screens.CommandHistoryScreen
 import com.lucky.jarvis.ui.screens.CustomCommandsScreen
-import com.lucky.jarvis.ui.screens.DashboardScreen
+import com.lucky.jarvis.ui.screens.MainShellScreen
 import com.lucky.jarvis.ui.screens.OfflineModelSetupScreen
 import com.lucky.jarvis.ui.screens.OnboardingScreen
 import com.lucky.jarvis.ui.screens.PermissionSetupScreen
@@ -33,10 +35,11 @@ fun JarvisAppRoot(
     val navController = rememberNavController()
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
 
-    NavHost(
-        navController = navController,
-        startDestination = JarvisRoute.Splash,
-    ) {
+    JarvisTheme(darkTheme = prefs.darkThemeEnabled) {
+        NavHost(
+            navController = navController,
+            startDestination = JarvisRoute.Splash,
+        ) {
         composable<JarvisRoute.Splash> {
             SplashScreen(
                 onboardingCompleted = prefs.onboardingCompleted,
@@ -61,7 +64,7 @@ fun JarvisAppRoot(
 
         composable<JarvisRoute.Onboarding> {
             OnboardingScreen(
-                onFinishOnboarding = { navController.navigate(JarvisRoute.PermissionSetup) },
+                onFinishOnboarding = { navController.navigate(JarvisRoute.PermissionSetup(fromSetup = true)) },
                 onSkip = {
                     viewModel.completeOnboarding()
                     navController.navigate(JarvisRoute.Dashboard) {
@@ -71,25 +74,23 @@ fun JarvisAppRoot(
             )
         }
 
-        composable<JarvisRoute.PermissionSetup> {
-            val fromOnboarding = navController.previousBackStackEntry?.destination?.route
-                ?.contains("Onboarding") == true
+        composable<JarvisRoute.PermissionSetup> { entry ->
+            val args = entry.toRoute<JarvisRoute.PermissionSetup>()
             PermissionSetupScreen(
                 viewModel = viewModel,
                 onBack = { navController.popBackStack() },
-                onContinueToModels = if (fromOnboarding) {
-                    { navController.navigate(JarvisRoute.OfflineModelSetup) }
+                onContinueToModels = if (args.fromSetup) {
+                    { navController.navigate(JarvisRoute.OfflineModelSetup(fromSetup = true)) }
                 } else null,
             )
         }
 
-        composable<JarvisRoute.OfflineModelSetup> {
-            val fromSetupFlow = navController.previousBackStackEntry?.destination?.route
-                ?.contains("PermissionSetup") == true && !prefs.onboardingCompleted
+        composable<JarvisRoute.OfflineModelSetup> { entry ->
+            val args = entry.toRoute<JarvisRoute.OfflineModelSetup>()
             OfflineModelSetupScreen(
                 viewModel = viewModel,
                 onBack = { navController.popBackStack() },
-                onFinishSetup = if (fromSetupFlow) {
+                onFinishSetup = if (args.fromSetup) {
                     {
                         viewModel.completeOnboarding()
                         navController.navigate(JarvisRoute.Dashboard) {
@@ -101,7 +102,7 @@ fun JarvisAppRoot(
         }
 
         composable<JarvisRoute.Dashboard> {
-            DashboardScreen(
+            MainShellScreen(
                 viewModel = viewModel,
                 onNavigate = { route -> navController.navigate(route) },
             )
@@ -176,6 +177,7 @@ fun JarvisAppRoot(
             AboutScreen(
                 onBack = { navController.popBackStack() },
             )
+        }
         }
     }
 }

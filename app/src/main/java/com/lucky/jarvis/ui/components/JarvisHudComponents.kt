@@ -3,6 +3,7 @@ package com.lucky.jarvis.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -48,8 +50,6 @@ import com.example.ui.theme.JarvisCyan
 import com.example.ui.theme.JarvisGreen
 import com.example.ui.theme.JarvisRed
 import com.example.ui.theme.JarvisSecondaryBackground
-import com.example.ui.theme.JarvisSurfaceBorder
-import com.example.ui.theme.JarvisSurfaceElevated
 import com.lucky.jarvis.domain.model.PendingConfirmation
 
 @Composable
@@ -57,17 +57,17 @@ fun JarvisHudBackground(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
+    val bg = MaterialTheme.colorScheme.background
+    val isDark = bg.luminance() < 0.2f
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        JarvisBackground,
-                        JarvisSecondaryBackground,
-                        JarvisBackground,
-                    )
-                )
+                brush = if (isDark) {
+                    Brush.verticalGradient(listOf(JarvisBackground, JarvisSecondaryBackground, JarvisBackground))
+                } else {
+                    Brush.verticalGradient(listOf(Color(0xFFFFFFFF), Color(0xFFF9FAFB), Color(0xFFFFFFFF)))
+                }
             ),
     ) {
         content()
@@ -82,6 +82,7 @@ fun JarvisTopBar(
     onBack: (() -> Unit)? = null,
     actions: @Composable () -> Unit = {},
 ) {
+    val accent = MaterialTheme.colorScheme.secondary
     TopAppBar(
         colors = TopAppBarDefaults.topAppBarColors(
             containerColor = Color.Transparent,
@@ -96,7 +97,7 @@ fun JarvisTopBar(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Navigate back",
-                        tint = JarvisCyan,
+                        tint = MaterialTheme.colorScheme.onBackground,
                     )
                 }
             }
@@ -104,15 +105,15 @@ fun JarvisTopBar(
         title = {
             Column {
                 Text(
-                    text = title.uppercase(),
-                    style = MaterialTheme.typography.titleMedium,
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onBackground,
                 )
                 if (!subtitle.isNullOrBlank()) {
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.labelSmall,
-                        color = JarvisCyan,
+                        color = accent,
                     )
                 }
             }
@@ -124,15 +125,19 @@ fun JarvisTopBar(
 @Composable
 fun JarvisHudCard(
     modifier: Modifier = Modifier,
-    borderColor: Color = JarvisSurfaceBorder,
+    borderColor: Color? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.2f
+    val surfaceColor = if (isDark) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f) else Color(0xFFF4F5F7)
+    val resolvedBorder = borderColor ?: MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.9f else 0.7f)
+
     Surface(
         modifier = modifier.fillMaxWidth(),
-        color = JarvisSurfaceElevated.copy(alpha = 0.84f),
+        color = surfaceColor,
         shape = MaterialTheme.shapes.medium,
-        border = BorderStroke(1.dp, borderColor),
-        tonalElevation = 2.dp,
+        border = BorderStroke(1.dp, resolvedBorder),
+        tonalElevation = if (isDark) 2.dp else 0.dp,
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -152,7 +157,7 @@ fun StatusPill(
         modifier = modifier
             .clip(RoundedCornerShape(50))
             .background(color.copy(alpha = 0.14f))
-            .border(1.dp, color.copy(alpha = 0.5f), RoundedCornerShape(50))
+            .border(1.dp, color.copy(alpha = 0.45f), RoundedCornerShape(50))
             .padding(horizontal = 10.dp, vertical = 4.dp),
     ) {
         Box(
@@ -189,7 +194,7 @@ fun ConfirmationBanner(
             )
             Spacer(Modifier.width(8.dp))
             Text(
-                text = "CONFIRMATION REQUIRED",
+                text = "GREEN LIGHTS • CONFIRMATION REQUIRED",
                 style = MaterialTheme.typography.labelMedium,
                 color = JarvisAmber,
             )

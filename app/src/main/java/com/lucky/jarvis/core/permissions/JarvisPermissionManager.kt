@@ -2,6 +2,7 @@ package com.lucky.jarvis.core.permissions
 
 import android.Manifest
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -13,6 +14,7 @@ import androidx.core.content.ContextCompat
 import com.lucky.jarvis.accessibility.JarvisAccessibilityService
 import com.lucky.jarvis.domain.model.PermissionState
 import com.lucky.jarvis.domain.model.PermissionStatusItem
+import com.lucky.jarvis.services.JarvisNotificationListenerService
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -37,7 +39,19 @@ class JarvisPermissionManager @Inject constructor(
         ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
             PackageManager.PERMISSION_GRANTED
 
+    fun hasReadCalendar(): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) ==
+            PackageManager.PERMISSION_GRANTED
+
+    fun canDrawOverlays(): Boolean = Settings.canDrawOverlays(context)
+
     fun canWriteSystemSettings(): Boolean = Settings.System.canWrite(context)
+
+    fun isNotificationListenerEnabled(): Boolean {
+        val enabled = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners") ?: return false
+        val expected = ComponentName(context, JarvisNotificationListenerService::class.java).flattenToString()
+        return enabled.split(':').any { it.equals(expected, ignoreCase = true) || it.contains(JarvisNotificationListenerService::class.java.simpleName) }
+    }
 
     fun isAccessibilityServiceEnabled(): Boolean {
         val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
@@ -68,18 +82,42 @@ class JarvisPermissionManager @Inject constructor(
         ),
         PermissionStatusItem(
             id = "accessibility",
-            title = "JARVIS Accessibility Engine",
+            title = "Lucky Accessibility Engine",
             description = if (isAccessibilityServiceEnabled()) "Active" else "Required in Android Settings",
-            purpose = "Enables hands-free tapping, scrolling, typing, numbered screen overlays, and app navigation.",
+            purpose = "Enables hands-free tapping, scrolling, typing, numbered overlays, and the home screen floating popup.",
             state = if (isAccessibilityServiceEnabled()) PermissionState.GRANTED else PermissionState.REQUIRED_IN_SETTINGS,
             isMandatory = true,
+        ),
+        PermissionStatusItem(
+            id = "draw_overlays",
+            title = "Display Over Other Apps",
+            description = if (canDrawOverlays()) "Granted" else "Recommended for Home Popup",
+            purpose = "Lets the bottom Lucky listening popup appear on the home screen even before Accessibility is enabled.",
+            state = if (canDrawOverlays()) PermissionState.GRANTED else PermissionState.REQUIRED_IN_SETTINGS,
+            isMandatory = false,
         ),
         PermissionStatusItem(
             id = "notifications",
             title = "Foreground Notification",
             description = if (hasNotifications()) "Granted" else "Recommended on Android 13+",
-            purpose = "Displays the persistent microphone status notification with quick Pause and Stop controls.",
+            purpose = "Displays the persistent microphone status notification with quick Listen, Pause and Stop controls.",
             state = if (hasNotifications()) PermissionState.GRANTED else PermissionState.NOT_GRANTED,
+            isMandatory = false,
+        ),
+        PermissionStatusItem(
+            id = "calendar",
+            title = "Calendar Events (Briefing)",
+            description = if (hasReadCalendar()) "Granted" else "Optional",
+            purpose = "Reads today's calendar schedule into Memory -> Today's plan and Morning Briefing.",
+            state = if (hasReadCalendar()) PermissionState.GRANTED else PermissionState.NOT_GRANTED,
+            isMandatory = false,
+        ),
+        PermissionStatusItem(
+            id = "notification_listener",
+            title = "Notification Memory Access",
+            description = if (isNotificationListenerEnabled()) "Granted" else "Optional in Settings",
+            purpose = "Lets Lucky summarize recent notifications in Memory & Briefing (OTP/codes are never kept).",
+            state = if (isNotificationListenerEnabled()) PermissionState.GRANTED else PermissionState.REQUIRED_IN_SETTINGS,
             isMandatory = false,
         ),
         PermissionStatusItem(
@@ -94,7 +132,7 @@ class JarvisPermissionManager @Inject constructor(
             id = "write_settings",
             title = "Modify System Brightness",
             description = if (canWriteSystemSettings()) "Granted" else "Optional in Settings",
-            purpose = "Allows JARVIS to adjust screen brightness by voice when explicitly authorized.",
+            purpose = "Allows Lucky to adjust screen brightness by voice when explicitly authorized.",
             state = if (canWriteSystemSettings()) PermissionState.GRANTED else PermissionState.REQUIRED_IN_SETTINGS,
             isMandatory = false,
         ),
@@ -102,6 +140,17 @@ class JarvisPermissionManager @Inject constructor(
 
     fun buildAccessibilitySettingsIntent(): Intent =
         Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+
+    fun buildOverlaySettingsIntent(): Intent =
+        Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).apply {
+            data = Uri.parse("package:${context.packageName}")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+
+    fun buildNotificationListenerSettingsIntent(): Intent =
+        Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
 
